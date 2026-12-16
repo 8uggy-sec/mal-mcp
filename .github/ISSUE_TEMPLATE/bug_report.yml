@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a reproducible problem with mal-mcp.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not include malware samples, credentials, private data, or unredacted analysis artifacts. Report security vulnerabilities using the private process described in SECURITY.md in the repository root.
+  - type: input
+    id: version
+    attributes:
+      label: mal-mcp version or commit
+      description: Include the release version or Git commit you are using.
+      placeholder: "For example, commit SHA"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Windows version, FLARE-VM status, Python version, and relevant tool versions.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Redact secrets, personal data, and sensitive paths from logs.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Use benign or synthetic inputs. Do not execute suspicious samples on a production system.
+    validations:
+      required: true

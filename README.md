@@ -126,7 +126,7 @@ Add to your `claude_desktop_config.json`:
     "mal-mcp": {
       "command": "python",
       "args": [
-        "C:\\Users\\Flare-VM\\Desktop\\Antigravity\\mal_mcp\\server.py"
+        "C:\\path\\to\\mal-mcp\\server.py"
       ],
       "env": {
         "MAL_MCP_ENABLE_DYNAMIC": "1"
@@ -149,7 +149,7 @@ Add to your `claude_desktop_config.json`:
 | :--- | :--- | :--- | :--- |
 | `MAL_MCP_ENABLE_DYNAMIC` | `0` (Disabled) | `behavioral_full`, `execute_with_monitoring`, `procmon_start`, `procmon_stop`, `procmon_export_csv`, `fakenet_start`, `fakenet_stop`, `x64dbg_load`, `x64dbg_attach`, `x64dbg_run_script`, `blobrunner_prepare` | Unlocks live malware process detonation, kernel ProcMon tracing, FakeNet network simulation, and debugger attachment. |
 | `MAL_MCP_ENABLE_SHELL` | `0` (Disabled) | `execute_powershell`, `execute_cmd` | Unlocks raw PowerShell and CMD execution. |
-| `MAL_MCP_SAMPLE_ROOT` | `C:\Samples` | All static, unpacking, and dynamic tools | Restricts target analysis targets strictly to this directory to prevent reading or executing unauthorized host files. |
+| `MAL_MCP_SAMPLE_ROOT` | `C:\Samples` | All static, unpacking, and dynamic tools | Restricts analysis targets to this directory to prevent reading or executing unauthorized host files. |
 | `MAL_MCP_OUTPUT_ROOT` | `C:\temp\mal_mcp` | All tools generating outputs or dumps | Confines all logs, PCAPs, memory dumps, and reports to this directory to prevent path traversal outside the analysis workspace. |
 
 ### How to Enable Dynamic Tools & Fix "Feature Disabled" Refusals
@@ -245,7 +245,7 @@ Add an `"env"` block to the server definition (see below).
 
 ## Practical AI Prompts & Usage Examples
 
-Once `mal-mcp` is connected to your AI assistant (Claude Desktop, Antigravity, Cursor, or OpenCode), you can interact in natural language without remembering complex command-line syntax. Here are production prompt examples:
+Once `mal-mcp` is connected to your AI assistant (Claude Desktop, Antigravity, Cursor, or OpenCode), you can interact in natural language without remembering complex command-line syntax. Here are example prompts:
 
 ### 1. Zero-Execution Static Triage
 > *"Run full static triage on `C:\Samples\malware.exe`. Give me the hashes, compiler, section entropy, and MITRE ATT&CK capabilities."*
@@ -286,11 +286,13 @@ npx @modelcontextprotocol/inspector python server.py
 ```
 
 ### 8. Automated End-to-End Verification Suite
-To verify all 7 tool categories live on your Flare-VM machine against a safe target (`notepad.exe` and synthetic test artifacts):
+The verification script performs live system operations, including Process Monitor tracing, FakeNet network simulation, packet capture, and launching Notepad. Run it only in a disposable Flare-VM snapshot with the required tools installed.
+
+It exercises the 7 tool categories using `notepad.exe` and synthetic test artifacts:
 ```powershell
 python scripts/verify_all_tools.py
 ```
-*Runs 48 automated live checks across static analysis, ProcMon kernel tracking, FakeNet network simulation, memory injection scanning (PE-sieve & Hollows Hunter), debuggers, and composite playbooks with a clean pass/fail summary matrix.*
+*The script defines 48 verification call sites across static analysis, ProcMon, FakeNet, memory scanning, debuggers, and composite playbooks. Some checks depend on installed tools and may be skipped. Results depend on the host environment.*
 
 ---
 

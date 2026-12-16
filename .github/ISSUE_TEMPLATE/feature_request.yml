@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a focused improvement to mal-mcp.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What task or limitation would this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: Describe the behavior you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Security and sandbox considerations
+      description: Note any effects on execution gates, sample paths, output paths, or sandbox isolation.
+    validations:
+      required: true
