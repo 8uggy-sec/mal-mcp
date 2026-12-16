@@ -1,5 +1,6 @@
 # mal-mcp - Flare-VM Native Malware Analysis MCP Server
 
+[![MCP Badge](https://lobehub.com/badge/mcp/8uggy-sec-mal-mcp)](https://lobehub.com/mcp/8uggy-sec-mal-mcp)
 [![Listed on Best MCP](https://bestmcp.it/badge/listed.svg)](https://bestmcp.it/security/mal-mcp/)
 [![Glama](https://img.shields.io/badge/Glama-Listed-6366F1)](https://glama.ai/mcp/servers/8uggy-sec/mal-mcp)
 [![AgentRank](https://img.shields.io/badge/AgentRank-Listed-0EA5E9)](https://agentrank-ai.com/tool/8uggy-sec--mal-mcp/)
@@ -108,6 +109,8 @@ python server.py --check
 
 Since `mal-mcp` is an MCP server communicating via JSON-RPC over `stdio`, it is invoked by an **MCP Client** or tested interactively in a web browser using the **MCP Inspector**:
 
+The default MCP client configurations below keep live dynamic analysis and shell access disabled. Use this server in its supported Windows FLARE-VM environment.
+
 #### 1. Interactive Testing via MCP Inspector (Web UI)
 ```bash
 # Option A: Direct script invocation
@@ -127,10 +130,7 @@ Add to your `claude_desktop_config.json`:
       "command": "python",
       "args": [
         "C:\\path\\to\\mal-mcp\\server.py"
-      ],
-      "env": {
-        "MAL_MCP_ENABLE_DYNAMIC": "1"
-      }
+      ]
     }
   }
 }
@@ -160,29 +160,32 @@ Error: Refused. Feature 'MAL_MCP_ENABLE_DYNAMIC' is disabled by default for secu
 To enable this capability in your Flare-VM sandbox, set environment variable MAL_MCP_ENABLE_DYNAMIC=1.
 ```
 
-To enable dynamic analysis:
+Only enable a specific feature after the analyst explicitly requests it. Before any live sample execution, confirm the sample is authorized and use an isolated, disposable FLARE-VM snapshot. Never run malware on a production system or the user's host. Do not enable shell access as part of a dynamic-analysis request; shell access requires its own explicit request.
 
-#### 1. Permanently in your Flare-VM Sandbox (Recommended)
-Run in PowerShell (persists across all sessions and reboots):
+For an explicitly requested dynamic-analysis task, set the dynamic flag only for that server session in PowerShell:
 ```powershell
-[System.Environment]::SetEnvironmentVariable("MAL_MCP_ENABLE_DYNAMIC", "1", "User")
-[System.Environment]::SetEnvironmentVariable("MAL_MCP_ENABLE_SHELL", "1", "User")
+$env:MAL_MCP_ENABLE_DYNAMIC = "1"
+python server.py
 ```
 
-#### 2. In your Current Terminal Session
-- **PowerShell**:
-  ```powershell
-  $env:MAL_MCP_ENABLE_DYNAMIC = "1"
-  python server.py
-  ```
-- **Command Prompt (CMD)**:
-  ```cmd
-  set MAL_MCP_ENABLE_DYNAMIC=1
-  python server.py
-  ```
+For an MCP client, add this environment block only for that explicitly requested task, and remove it afterward:
+```json
+{
+  "mcpServers": {
+    "mal-mcp": {
+      "command": "python",
+      "args": [
+        "C:\\path\\to\\mal-mcp\\server.py"
+      ],
+      "env": {
+        "MAL_MCP_ENABLE_DYNAMIC": "1"
+      }
+    }
+  }
+}
+```
 
-#### 3. In your MCP Client Configuration File (`mcp.json` / Claude Desktop)
-Add an `"env"` block to the server definition (see below).
+Do not persist this flag in the user environment. Keep `MAL_MCP_ENABLE_SHELL` unset unless shell access is separately and explicitly requested.
 
 ---
 
@@ -199,11 +202,7 @@ Add an `"env"` block to the server definition (see below).
       "command": "python",
       "args": [
         "C:\\path\\to\\mal-mcp\\server.py"
-      ],
-      "env": {
-        "MAL_MCP_ENABLE_DYNAMIC": "1",
-        "MAL_MCP_ENABLE_SHELL": "1"
-      }
+      ]
     },
     "ida-pro-mcp": {
       "type": "http",
@@ -262,10 +261,10 @@ Once `mal-mcp` is connected to your AI assistant (Claude Desktop, Antigravity, C
 - **Invokes**: `unpack_and_triage`
 - **Output**: Detects and unpacks UPX stubs, deobfuscates .NET assemblies (ConfuserEx, .NET Reactor, SmartAssembly via `de4dot`), or carves appended PE overlays, running deep static triage on the extracted binary with before/after size diffs.
 
-### 4. Dynamic Behavioral Detonation (FakeNet + ProcMon)
-> *"Run full behavioral analysis on `C:\Samples\sample.exe` for 30 seconds with network simulation and process tracking."*
+### 4. Dynamic Behavioral Analysis (Isolated FLARE-VM Only)
+> *"I explicitly authorize live analysis of this authorized sample in my isolated, disposable FLARE-VM snapshot. Run `behavioral_full` for 30 seconds with network simulation and process tracking."*
 - **Invokes**: `behavioral_full`
-- **Output**: Establishes registry baseline, starts ProcMon kernel tracing and FakeNet-NG network redirection, executes sample under Win32 Job Object containment, monitors process tree creation, runs mid-flight Hollows Hunter memory injection scan, guarantees safe process tree termination and exact DNS restoration, detects dropped files, and outputs a registry diff.
+- **Output**: Establishes registry baseline, starts ProcMon kernel tracing and FakeNet-NG network redirection, executes the sample under Win32 Job Object containment, monitors process tree creation, runs a mid-flight Hollows Hunter memory injection scan, attempts process cleanup and DNS restoration, detects dropped files, and outputs a registry diff. This playbook may change system and network state; use only in an isolated, disposable FLARE-VM snapshot after an explicit analyst request.
 
 ### 5. Memory Injection & Process Hollowing Scan
 > *"Scan all running processes across the system with Hollows Hunter and PE-sieve to see if any process is hollowed or injected."*
@@ -278,12 +277,11 @@ Once `mal-mcp` is connected to your AI assistant (Claude Desktop, Antigravity, C
 - **Output**: Audits Registry Run/RunOnce keys, Startup folders, Winlogon overrides, IFEO debugger hijacks, AppInit_DLLs, WMI event subscriptions, Scheduled Tasks, and non-standard Windows services.
 
 ### 7. Interactive GUI Testing (Without an LLM)
-If you want to test and execute any of the 52 tools through an interactive web browser dashboard (MCP Inspector):
+To inspect the 52 registered tools through the MCP Inspector:
 ```powershell
-# Enable dynamic analysis in current session
-$env:MAL_MCP_ENABLE_DYNAMIC = "1"
 npx @modelcontextprotocol/inspector python server.py
 ```
+Keep dynamic analysis and shell access disabled unless the analyst explicitly requests the corresponding capability. Never use the Inspector to execute malware outside an isolated, disposable FLARE-VM snapshot.
 
 ### 8. Automated End-to-End Verification Suite
 The verification script performs live system operations, including Process Monitor tracing, FakeNet network simulation, packet capture, and launching Notepad. Run it only in a disposable Flare-VM snapshot with the required tools installed.
