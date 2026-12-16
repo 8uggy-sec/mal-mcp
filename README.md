@@ -1,8 +1,17 @@
 # mal-mcp - Flare-VM Native Malware Analysis MCP Server
 
-A native [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server engineered specifically to run directly on Windows inside **Flare-VM** without requiring a Kali Linux host, WinRM network configuration, or SMB shares.
+[![Listed on Best MCP](https://bestmcp.it/badge/listed.svg)](https://bestmcp.it/security/mal-mcp/)
+[![Glama](https://img.shields.io/badge/Glama-Listed-6366F1)](https://glama.ai/mcp/servers/8uggy-sec/mal-mcp)
+[![AgentRank](https://img.shields.io/badge/AgentRank-Listed-0EA5E9)](https://agentrank-ai.com/tool/8uggy-sec--mal-mcp/)
+[![LobeHub](https://img.shields.io/badge/LobeHub-Listed-8B5CF6)](https://lobehub.com/mcp/8uggy-sec-mal-mcp)
 
-Exposes **52 specialized tools** across static analysis, dynamic behavioral monitoring, memory injection scanning, debuggers, and automated composite playbooks.
+[![CI](https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB)](pyproject.toml)
+[![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)](https://github.com/mandiant/flare-vm)
+[![Model Context Protocol](https://img.shields.io/badge/MCP-stdio-555555)](https://modelcontextprotocol.io/)
+
+`mal-mcp` connects Model Context Protocol (MCP) clients to 52 malware analysis tools in a Windows FLARE-VM. Analysts can triage files, monitor sample behavior, scan memory for signs of injection, and use debuggers and analysis playbooks. All tools run locally without a Kali host, WinRM configuration, or SMB shares.
 
 ---
 
