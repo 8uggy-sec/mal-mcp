@@ -1,0 +1,1798 @@
+{
+  "author": "8uggy-sec",
+  "description": "Local MCP server for Windows FLARE-VM with 50 tools for malware analysis and reverse engineering. Shell access and live dynamic analysis are disabled by default.",
+  "homepage": "https://github.com/8uggy-sec/mal-mcp",
+  "identifier": "8uggy-sec-mal-mcp",
+  "name": "mal-mcp - Flare-VM Native Malware Analysis MCP Server",
+  "prompts": [
+    {
+      "name": "review_evidence",
+      "description": "Review an existing report for unsupported claims and gaps in the evidence.",
+      "arguments": []
+    }
+  ],
+  "resources": [
+    {
+      "name": "safety_guide",
+      "uri": "mal-mcp://docs/safety",
+      "description": "Describe default safety controls and evidence handling without reading host data.",
+      "mimeType": "text/markdown"
+    }
+  ],
+  "tags": [
+    "mcp",
+    "model-context-protocol",
+    "flare-vm",
+    "malware-analysis",
+    "reverse-engineering",
+    "dfir",
+    "threat-intelligence",
+    "security"
+  ],
+  "tools": [
+    {
+      "name": "check_flarevm_status",
+      "description": "Check Flare-VM system health, OS details, CPU/memory stats, and installed RE tool availability.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "title": "check_flarevm_statusArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "check_flarevm_statusOutput"
+      }
+    },
+    {
+      "name": "execute_powershell",
+      "description": "Execute an arbitrary PowerShell command directly on Flare-VM.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 120,
+            "title": "Timeout",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "title": "execute_powershellArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "execute_powershellOutput"
+      }
+    },
+    {
+      "name": "execute_cmd",
+      "description": "Execute a Windows CMD / Command Prompt command directly on Flare-VM.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "title": "Command",
+            "type": "string"
+          },
+          "timeout": {
+            "default": 120,
+            "title": "Timeout",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "title": "execute_cmdArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "execute_cmdOutput"
+      }
+    },
+    {
+      "name": "get_file_hash",
+      "description": "Calculate MD5, SHA1, and SHA256 hashes of a file on Flare-VM.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "get_file_hashArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "get_file_hashOutput"
+      }
+    },
+    {
+      "name": "read_file_hex",
+      "description": "Read a specific slice of a binary file and format as an ASCII/hex dump.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "offset": {
+            "default": 0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "length": {
+            "default": 256,
+            "title": "Length",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "read_file_hexArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "read_file_hexOutput"
+      }
+    },
+    {
+      "name": "list_processes",
+      "description": "List running processes with PID, memory, and path, optionally filtering by name or PID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_name": {
+            "default": "",
+            "title": "Filter Name",
+            "type": "string"
+          }
+        },
+        "title": "list_processesArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "list_processesOutput"
+      }
+    },
+    {
+      "name": "die_analyze",
+      "description": "Run DetectItEasy (DIE) on a file to detect compiler, linker, packer, and protector.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "die_analyzeArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "die_analyzeOutput"
+      }
+    },
+    {
+      "name": "floss_extract_strings",
+      "description": "Run Mandiant FLOSS to extract static, stack, and tight strings (set emulate_decoded=True for deep emulation).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "min_length": {
+            "default": 4,
+            "title": "Min Length",
+            "type": "integer"
+          },
+          "emulate_decoded": {
+            "default": false,
+            "title": "Emulate Decoded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "floss_extract_stringsArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "floss_extract_stringsOutput"
+      }
+    },
+    {
+      "name": "capa_analyze",
+      "description": "Run Mandiant CAPA for capability detection and MITRE ATT&CK mapping.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "verbose": {
+            "default": false,
+            "title": "Verbose",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "capa_analyzeArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "capa_analyzeOutput"
+      }
+    },
+    {
+      "name": "yara_scan",
+      "description": "Scan a target file with YARA rules by specifying a rule file, directory, or inline rule.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "rules_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Rules Path"
+          },
+          "rule_string": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Rule String"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "yara_scanArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "yara_scanOutput"
+      }
+    },
+    {
+      "name": "strings_extract",
+      "description": "Extract printable strings using Sysinternals strings.exe (encoding: 'ascii', 'unicode', 'both').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "min_length": {
+            "default": 6,
+            "title": "Min Length",
+            "type": "integer"
+          },
+          "encoding": {
+            "default": "both",
+            "title": "Encoding",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "strings_extractArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "strings_extractOutput"
+      }
+    },
+    {
+      "name": "entropy_analysis",
+      "description": "Calculate per-section Shannon entropy of PE file to detect packed or compressed code.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "entropy_analysisArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "entropy_analysisOutput"
+      }
+    },
+    {
+      "name": "pe_info",
+      "description": "Inspect PE headers, machine architecture, compile timestamp, sections, and imported DLLs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "pe_infoArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "pe_infoOutput"
+      }
+    },
+    {
+      "name": "sigcheck_analyze",
+      "description": "Verify Authenticode digital signature, certificate validity, publisher, and binary metadata with sigcheck.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "sigcheck_analyzeArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "sigcheck_analyzeOutput"
+      }
+    },
+    {
+      "name": "dnspy_decompile",
+      "description": "Headless decompilation of a .NET assembly into C# source files using dnSpy.Console.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "assembly_path": {
+            "title": "Assembly Path",
+            "type": "string"
+          },
+          "output_dir": {
+            "default": "C:\\temp\\mal_mcp\\decompiled",
+            "title": "Output Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "assembly_path"
+        ],
+        "title": "dnspy_decompileArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "dnspy_decompileOutput"
+      }
+    },
+    {
+      "name": "procmon_start",
+      "description": "Start Sysinternals Process Monitor capture in background with a backing PML file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "output_path": {
+            "default": "C:\\temp\\mal_mcp\\procmon.pml",
+            "title": "Output Path",
+            "type": "string"
+          }
+        },
+        "title": "procmon_startArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "procmon_startOutput"
+      }
+    },
+    {
+      "name": "procmon_stop",
+      "description": "Stop Process Monitor, convert captured PML to CSV, and analyze event operations with noise filtering.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pml_path": {
+            "default": "C:\\temp\\mal_mcp\\procmon.pml",
+            "title": "Pml Path",
+            "type": "string"
+          },
+          "csv_path": {
+            "default": "C:\\temp\\mal_mcp\\procmon.csv",
+            "title": "Csv Path",
+            "type": "string"
+          },
+          "filter_process": {
+            "default": "",
+            "title": "Filter Process",
+            "type": "string"
+          },
+          "ignore_noise": {
+            "default": true,
+            "title": "Ignore Noise",
+            "type": "boolean"
+          }
+        },
+        "title": "procmon_stopArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "procmon_stopOutput"
+      }
+    },
+    {
+      "name": "procmon_export_csv",
+      "description": "Export an existing PML log file to CSV format.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pml_path": {
+            "title": "Pml Path",
+            "type": "string"
+          },
+          "csv_path": {
+            "title": "Csv Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pml_path",
+          "csv_path"
+        ],
+        "title": "procmon_export_csvArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "procmon_export_csvOutput"
+      }
+    },
+    {
+      "name": "process_info",
+      "description": "Inspect detailed information about a process: parent, modules, threads, handles, sockets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pid": {
+            "title": "Pid",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pid"
+        ],
+        "title": "process_infoArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "process_infoOutput"
+      }
+    },
+    {
+      "name": "detect_dropped_files",
+      "description": "Scan common drop locations (%TEMP%, %APPDATA%, Public, ProgramData) for newly dropped files and scripts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "since_seconds": {
+            "default": 120,
+            "title": "Since Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "detect_dropped_filesArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "detect_dropped_filesOutput"
+      }
+    },
+    {
+      "name": "regshot_snapshot",
+      "description": "Take a registry baseline ('before'), post-execution snapshot ('after'), or perform a differential comparison ('compare').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "default": "compare",
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        "title": "regshot_snapshotArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "regshot_snapshotOutput"
+      }
+    },
+    {
+      "name": "network_connections_list",
+      "description": "Instant point-in-time snapshot of active listening ports and established sockets with owning process names.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_pid": {
+            "default": 0,
+            "title": "Filter Pid",
+            "type": "integer"
+          },
+          "state": {
+            "default": "",
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "title": "network_connections_listArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "network_connections_listOutput"
+      }
+    },
+    {
+      "name": "monitor_network",
+      "description": "Monitor active TCP/UDP connections and DNS cache entries for a specified duration in seconds.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "duration": {
+            "default": 30,
+            "title": "Duration",
+            "type": "integer"
+          }
+        },
+        "title": "monitor_networkArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "monitor_networkOutput"
+      }
+    },
+    {
+      "name": "wireshark_capture",
+      "description": "Capture network packets using tshark for a specified duration.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "duration": {
+            "default": 20,
+            "title": "Duration",
+            "type": "integer"
+          },
+          "output_pcap": {
+            "default": "C:\\temp\\mal_mcp\\capture.pcap",
+            "title": "Output Pcap",
+            "type": "string"
+          }
+        },
+        "title": "wireshark_captureArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "wireshark_captureOutput"
+      }
+    },
+    {
+      "name": "pcap_analyze",
+      "description": "Analyze a PCAP packet capture with tshark: extract DNS queries, HTTP requests, TLS SNI, endpoints, and structured Network IOCs.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pcap_path": {
+            "default": "C:\\temp\\mal_mcp\\capture.pcap",
+            "title": "Pcap Path",
+            "type": "string"
+          }
+        },
+        "title": "pcap_analyzeArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "pcap_analyzeOutput"
+      }
+    },
+    {
+      "name": "pe_sieve_scan",
+      "description": "Scan a target process (PID) for code injection, hooks, shellcode, and replaced headers with pe-sieve.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pid": {
+            "title": "Pid",
+            "type": "integer"
+          },
+          "output_dir": {
+            "default": "C:\\temp\\mal_mcp\\pe_sieve",
+            "title": "Output Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pid"
+        ],
+        "title": "pe_sieve_scanArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "pe_sieve_scanOutput"
+      }
+    },
+    {
+      "name": "hollows_hunter_scan",
+      "description": "Scan running processes for code injection and process hollowing with Hollows Hunter.\nOptionally filter by process_name (e.g. 'notepad.exe'), pid, or recent_seconds (e.g. 300 to scan processes created in last 5 minutes) for fast execution.\n",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "output_dir": {
+            "default": "C:\\temp\\mal_mcp\\hollows",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "process_name": {
+            "default": "",
+            "title": "Process Name",
+            "type": "string"
+          },
+          "pid": {
+            "default": 0,
+            "title": "Pid",
+            "type": "integer"
+          },
+          "recent_seconds": {
+            "default": 0,
+            "title": "Recent Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "hollows_hunter_scanArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "hollows_hunter_scanOutput"
+      }
+    },
+    {
+      "name": "procdump_process",
+      "description": "Take a complete memory minidump (.dmp) of a target process using Sysinternals procdump64 for heap/stack analysis.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pid": {
+            "title": "Pid",
+            "type": "integer"
+          },
+          "output_dir": {
+            "default": "C:\\temp\\mal_mcp\\dumps",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "full_memory": {
+            "default": true,
+            "title": "Full Memory",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "pid"
+        ],
+        "title": "procdump_processArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "procdump_processOutput"
+      }
+    },
+    {
+      "name": "de4dot_deobfuscate",
+      "description": "Deobfuscate and unpack .NET assemblies (ConfuserEx, .NET Reactor, SmartAssembly, Dotfuscator, etc.) using de4dot.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "output_file": {
+            "default": "",
+            "title": "Output File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "de4dot_deobfuscateArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "de4dot_deobfuscateOutput"
+      }
+    },
+    {
+      "name": "extract_pe_overlay",
+      "description": "Detect and carve appended PE overlay data (encrypted payloads, hidden archives, or appended configs).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "output_path": {
+            "default": "",
+            "title": "Output Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "extract_pe_overlayArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "extract_pe_overlayOutput"
+      }
+    },
+    {
+      "name": "upx_unpack",
+      "description": "Decompress a UPX-packed executable into a new file.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "packed_file": {
+            "title": "Packed File",
+            "type": "string"
+          },
+          "output_file": {
+            "title": "Output File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "packed_file",
+          "output_file"
+        ],
+        "title": "upx_unpackArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "upx_unpackOutput"
+      }
+    },
+    {
+      "name": "unpack_detect_and_try",
+      "description": "Multi-engine unpacker: detects UPX, .NET obfuscators (de4dot), and carved overlays in one automated workflow.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "output_file": {
+            "default": "",
+            "title": "Output File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "unpack_detect_and_tryArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "unpack_detect_and_tryOutput"
+      }
+    },
+    {
+      "name": "injection_scan_all",
+      "description": "Perform a comprehensive memory injection scan combining Hollows Hunter and deep PE-sieve targeted scans.\nOptionally filter by process_name, pid, or recent_seconds for fast execution.\n",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "output_dir": {
+            "default": "C:\\temp\\mal_mcp\\injections",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "process_name": {
+            "default": "",
+            "title": "Process Name",
+            "type": "string"
+          },
+          "pid": {
+            "default": 0,
+            "title": "Pid",
+            "type": "integer"
+          },
+          "recent_seconds": {
+            "default": 0,
+            "title": "Recent Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "injection_scan_allArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "injection_scan_allOutput"
+      }
+    },
+    {
+      "name": "x64dbg_load",
+      "description": "Load an executable into x64dbg or x32dbg debugger (arch: 'auto', 'x64', 'x86').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "arch": {
+            "default": "auto",
+            "title": "Arch",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "x64dbg_loadArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "x64dbg_loadOutput"
+      }
+    },
+    {
+      "name": "x64dbg_attach",
+      "description": "Attach x64dbg or x32dbg to a running or suspended process with auto bitness detection (target: PID or process name).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "x64dbg_attachArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "x64dbg_attachOutput"
+      }
+    },
+    {
+      "name": "x64dbg_generate_script",
+      "description": "Generate an automated x64dbg script (templates: 'anti_anti_debug', 'api_tracer', 'unpack_oep', 'custom').",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "template": {
+            "default": "anti_anti_debug",
+            "title": "Template",
+            "type": "string"
+          },
+          "custom_apis": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Custom Apis"
+          },
+          "output_path": {
+            "default": "C:\\temp\\mal_mcp\\x64dbg_script.txt",
+            "title": "Output Path",
+            "type": "string"
+          }
+        },
+        "title": "x64dbg_generate_scriptArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "x64dbg_generate_scriptOutput"
+      }
+    },
+    {
+      "name": "x64dbg_run_script",
+      "description": "Save an arbitrary x64dbg script and provide command to load it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "script_content": {
+            "title": "Script Content",
+            "type": "string"
+          },
+          "script_path": {
+            "default": "C:\\temp\\mal_mcp\\x64dbg_script.txt",
+            "title": "Script Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "script_content"
+        ],
+        "title": "x64dbg_run_scriptArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "x64dbg_run_scriptOutput"
+      }
+    },
+    {
+      "name": "scdbg_emulate_shellcode",
+      "description": "Emulate 32-bit shellcode safely via Libemu (scdbg.exe) without native CPU execution. Intercepts Win32 API calls.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "max_steps": {
+            "default": 2000000,
+            "title": "Max Steps",
+            "type": "integer"
+          },
+          "find_sc": {
+            "default": false,
+            "title": "Find Sc",
+            "type": "boolean"
+          },
+          "dump_unpacked": {
+            "default": false,
+            "title": "Dump Unpacked",
+            "type": "boolean"
+          },
+          "offset": {
+            "default": "0",
+            "title": "Offset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "scdbg_emulate_shellcodeArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "scdbg_emulate_shellcodeOutput"
+      }
+    },
+    {
+      "name": "blobrunner_prepare",
+      "description": "Prepare raw shellcode for interactive debugging using Flare-VM's blobrunner (x86) and blobrunner64 (x64).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "arch": {
+            "default": "auto",
+            "title": "Arch",
+            "type": "string"
+          },
+          "offset": {
+            "default": "0",
+            "title": "Offset",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "blobrunner_prepareArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "blobrunner_prepareOutput"
+      }
+    },
+    {
+      "name": "cutter_load",
+      "description": "Launch Cutter GUI (Rizin/Radare2 graphical frontend) with the target binary.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "cutter_loadArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "cutter_loadOutput"
+      }
+    },
+    {
+      "name": "ida_status",
+      "description": "Check if IDA Pro MCP server is currently online on port 13337 and report installed IDA executables.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "title": "ida_statusArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "ida_statusOutput"
+      }
+    },
+    {
+      "name": "dnspy_status",
+      "description": "Check if dnSpy GUI MCP server is currently online on port 50301 and report installed dnSpy binaries.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "title": "dnspy_statusArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "dnspy_statusOutput"
+      }
+    },
+    {
+      "name": "ida_launch_and_wait",
+      "description": "Launch IDA Pro dynamically with a target binary and wait until the IDA MCP server (port 13337) is ready.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "binary_path": {
+            "title": "Binary Path",
+            "type": "string"
+          },
+          "wait_timeout": {
+            "default": 45,
+            "title": "Wait Timeout",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "binary_path"
+        ],
+        "title": "ida_launch_and_waitArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "ida_launch_and_waitOutput"
+      }
+    },
+    {
+      "name": "triage_full",
+      "description": "Run full automated static triage pipeline: Hashes, PE structure, DIE, Entropy, CAPA, FLOSS, YARA.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "triage_fullArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "triage_fullOutput"
+      }
+    },
+    {
+      "name": "execute_with_monitoring",
+      "description": "Execute a binary under Procmon capture with process tree tracking and dropped files detection.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executable": {
+            "title": "Executable",
+            "type": "string"
+          },
+          "arguments": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Arguments"
+          },
+          "duration": {
+            "default": 30,
+            "title": "Duration",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "executable"
+        ],
+        "title": "execute_with_monitoringArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "execute_with_monitoringOutput"
+      }
+    },
+    {
+      "name": "behavioral_full",
+      "description": "Run full automated dynamic behavioral analysis: Regshot baseline -> Procmon -> Execute -> Diff.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "executable": {
+            "title": "Executable",
+            "type": "string"
+          },
+          "arguments": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Arguments"
+          },
+          "duration": {
+            "default": 30,
+            "title": "Duration",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "executable"
+        ],
+        "title": "behavioral_fullArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "behavioral_fullOutput"
+      }
+    },
+    {
+      "name": "autoruns_analyze",
+      "description": "Run Sysinternals autorunsc.exe to enumerate autostart entries with non-Microsoft filtering and structured table output.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_microsoft": {
+            "default": true,
+            "title": "Filter Microsoft",
+            "type": "boolean"
+          },
+          "categories": {
+            "default": "lste",
+            "title": "Categories",
+            "type": "string"
+          }
+        },
+        "title": "autoruns_analyzeArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "autoruns_analyzeOutput"
+      }
+    },
+    {
+      "name": "persistence_audit",
+      "description": "Forensic audit of autostart persistence: Registry Run, Startup Folders, Winlogon, IFEO hijacks, AppInit_DLLs, WMI subscriptions, Tasks, and Services.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "title": "persistence_auditArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "persistence_auditOutput"
+      }
+    },
+    {
+      "name": "generate_ioc_report",
+      "description": "Compile an automated, defanged Threat Intelligence & IOC Markdown report (hashes, Authenticode, suspicious APIs, defanged C2 URLs/IPs, MITRE ATT&CK TTPs).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "output_path": {
+            "default": "",
+            "title": "Output Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "generate_ioc_reportArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "generate_ioc_reportOutput"
+      }
+    },
+    {
+      "name": "unpack_and_triage",
+      "description": "End-to-end automated pipeline: detect packing/obfuscation, unpack payload, and run deep static triage on unpacked binary with comparative diff.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "unpack_and_triageArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "unpack_and_triageOutput"
+      }
+    }
+  ],
+  "version": "1.0.2",
+  "deploymentOptions": [
+    {
+      "installationMethod": "uvx",
+      "connection": {
+        "type": "stdio",
+        "command": "uvx",
+        "args": [
+          "--from",
+          "git+https://github.com/8uggy-sec/mal-mcp.git@d033eb85d6cfdf59d4e357dcd731417239846373",
+          "mal-mcp"
+        ]
+      },
+      "description": "Run locally on Windows FLARE-VM using uvx and a pinned GitHub commit. The first launch downloads and builds the package.",
+      "isRecommended": true,
+      "systemDependencies": [
+        {
+          "name": "uv",
+          "checkCommand": "uvx --version"
+        },
+        {
+          "name": "Git",
+          "checkCommand": "git --version"
+        },
+        {
+          "name": "Python",
+          "checkCommand": "python --version",
+          "requiredVersion": ">=3.10"
+        }
+      ]
+    }
+  ]
+}

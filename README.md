@@ -86,6 +86,27 @@
 
 ## Installation & Quickstart
 
+### Run with uvx
+
+On a Windows FLARE-VM with Git, Python 3.10+ and uv installed, use the following stdio configuration. The first launch downloads and builds a pinned revision. The same command is in the [LobeHub manifest](lhm.plugin.json).
+
+```json
+{
+  "mcpServers": {
+    "mal-mcp": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/8uggy-sec/mal-mcp.git@d033eb85d6cfdf59d4e357dcd731417239846373",
+        "mal-mcp"
+      ]
+    }
+  }
+}
+```
+
+### Install from source
+
 Clone the repository into your Flare-VM environment:
 
 ```bash
