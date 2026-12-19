@@ -6,12 +6,17 @@ Changes below are based on commits reachable from the current `main` branch. Ent
 
 ### Added
 
+- Added JSON and text evidence reports, stage outcomes, saved redacted output for long standalone results, and offline regression fixtures.
+- Added configurable YARA rules and two bundled PE structural checks for hosts without installed rules.
 - Added the `review_evidence` prompt and the read-only `mal-mcp://docs/safety` resource.
 - Added a stdio discovery test for server metadata, registered tools, prompts, and resources.
 - CI tests mock external analysis-tool runners so the unit suite can run in GitHub Actions without those tools installed.
 
 ### Changed
 
+- ProcMon summaries handle full CSV exports and distinguish observed PIDs from host activity. Capture continues through the memory scan and process cleanup.
+- Snapshot comparisons preserve registry key context and include RunOnce. Missing sources are identified.
+- The verification script distinguishes failed, skipped, unavailable and partial checks.
 - The MCP handshake reports the application version instead of the Python SDK version.
 - Removed the two FakeNet tools, updated ProcMon session handling, and allowed static checks of output artifacts.
 - The Windows ProcMon regression test now checks file identity across short and long path names.

@@ -1,0 +1,277 @@
+"""Offline fixtures for report integrity and attribution. No live targets or captures."""
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from mal_mcp.reporting import RunReport, result_status
+from mal_mcp.security import wrap_untrusted_data
+from mal_mcp.tools import dynamic, playbooks, static
+
+
+class EvidenceTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.output = self.root / "reports"
+        self.sample = self.root / "fixture.bin"
+        self.sample.write_bytes(b"MZ benign test fixture")
+        env = patch.dict(os.environ, {
+            "MAL_MCP_OUTPUT_ROOT": str(self.output),
+            "MAL_MCP_SAMPLE_ROOT": str(self.root),
+            "MAL_MCP_ENABLE_DYNAMIC": "0",
+            "MAL_MCP_ENABLE_SHELL": "0",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("MAL_MCP_YARA_RULES", None)
+
+    def read_report(self):
+        files = list(self.output.glob("runs/*/report.json"))
+        self.assertEqual(len(files), 1)
+        data = json.loads(files[0].read_text(encoding="utf8"))
+        text = files[0].with_suffix(".txt").read_text(encoding="utf8")
+        return data, text
+
+    def test_standalone_redacts_before_preview_and_persistence(self):
+        body = "prefix\npassword=do-not-store\n" + "X" * 30000 + "LAST"
+        preview = wrap_untrusted_data(body, max_chars=12)
+        saved, = (self.output / "evidence").glob("*.txt")
+        self.assertIn(str(saved), preview)
+        text = saved.read_text(encoding="utf8")
+        self.assertTrue(text.endswith("LAST"))
+        self.assertIn("[REDACTED]", text)
+        self.assertNotIn("do-not-store", text + preview)
+
+    def test_save_failure_never_claims_success(self):
+        with patch("pathlib.Path.open", side_effect=OSError("storage unavailable")):
+            preview = wrap_untrusted_data("long output", max_chars=3)
+            self.assertIn("could not be saved", preview)
+            report = RunReport("test", "fixture")
+            report.add("stage", "ok")
+            preview = report.save(self.output)
+            self.assertIn("Report status: partial", preview)
+            self.assertNotIn("Saved:", preview)
+
+    async def test_static_report_keeps_tail_and_stage_status(self):
+        blob = "password=secret-value\n" + "X" * 50000 + "LAST-LINE"
+        with patch.object(static, "resolve_tool", return_value="fake"), \
+             patch.object(static, "run_command_async", AsyncMock(return_value=(blob, "", 0))), \
+             patch.object(playbooks, "die_analyze", AsyncMock(return_value="[-] Tool Unavailable: DIE")), \
+             patch.object(playbooks, "sigcheck_analyze", AsyncMock(side_effect=OSError("failed"))), \
+             patch.object(playbooks, "pe_info", AsyncMock(return_value="[-] Skipped: unsupported fixture")), \
+             patch.object(static, "_DEFAULT_RULE_DIRS", ()):
+            preview = await playbooks.triage_full(str(self.sample))
+        data, text = self.read_report()
+        self.assertEqual(data["status"], "partial")
+        self.assertIn("Preview truncated", preview)
+        self.assertIn("YARA=ok", preview)
+        self.assertEqual(len(data["stages"]), 8)
+        stages = {s["name"]: s for s in data["stages"]}
+        self.assertEqual(stages["DIE"]["status"], "unavailable")
+        self.assertEqual(stages["Signature"]["status"], "failed")
+        self.assertEqual(stages["PE"]["status"], "skipped")
+        self.assertIn("LAST-LINE", stages["FLOSS"]["output"])
+        self.assertIn("LAST-LINE", text)
+        self.assertNotIn("secret-value", text + preview + json.dumps(data))
+        self.assertFalse((self.output / "evidence").exists())
+
+    async def test_nonzero_exit_even_with_output_is_failure(self):
+        with patch.object(static, "resolve_tool", return_value="fake"), \
+             patch.object(static, "run_command_async", AsyncMock(return_value=("partial", "oops", 2))):
+            result = await static.capa_analyze(str(self.sample))
+        self.assertEqual(result_status(result), "failed")
+        self.assertIn("partial", result)
+        self.assertEqual(result_status("=== BEGIN UNTRUSTED DATA ===\nError: sample string"), "ok")
+
+    async def test_yara_precedence_invalid_rules_and_duplicate_basenames(self):
+        with patch.object(static, "_DEFAULT_RULE_DIRS", ()):
+            result = await static.yara_scan(str(self.sample))
+            self.assertIn("bundled PE baseline", result)
+            self.assertIn("Total Matches: 0", result)
+        rules = self.root / "rules"
+        os.environ["MAL_MCP_YARA_RULES"] = str(rules)
+        self.assertEqual(result_status(await static.yara_scan(str(self.sample))), "failed")
+        for sub in ("one", "two"):
+            (rules / sub).mkdir(parents=True)
+            (rules / sub / "same.yar").write_text(f"rule {sub} {{ condition: true }}", encoding="ascii")
+        result = await static.yara_scan(str(self.sample))
+        self.assertIn("Total Matches: 2", result)
+        broken = rules / "bad.yar"
+        broken.write_text("invalid rule", encoding="ascii")
+        self.assertEqual(result_status(await static.yara_scan(str(self.sample))), "failed")
+        inline = await static.yara_scan(str(self.sample), rule_string="rule check { condition: true }")
+        self.assertIn("Total Matches: 1", inline)
+
+    def test_full_csv_pid_scope_and_trailing_event(self):
+        path = self.root / "export.csv"
+        with path.open("w", encoding="utf-8-sig", newline="") as stream:
+            stream.write("PID,Operation,Process Name\n")
+            stream.write("55,WriteFile,same.exe\n" * 100000)
+            stream.write("56,RegSetValue,same.exe\n57,TCP Send,child.exe\n57,UDP Receive,child.exe\n")
+            stream.write("invalid\n")
+        summary = dynamic._analyze_procmon_csv(str(path), "test.pml", tracked_pids={56, 57})
+        self.assertIn("Raw Events:     100004", summary)
+        self.assertIn("Registry Operations: 1", summary)
+        self.assertIn("File Operations:     0", summary)
+        self.assertIn("TCP 1, UDP 1", summary)
+        self.assertIn("100000 outside PID set", summary)
+        self.assertIn("1 malformed", summary)
+        self.assertEqual(result_status(summary), "partial")
+
+    def test_utf16_and_incomplete_exports(self):
+        path = self.root / "export.csv"
+        path.write_text("Time,Process Name,PID,Operation\n0,other.exe,3,RegOpenKey\n", encoding="utf-16")
+        summary = dynamic._analyze_procmon_csv(str(path), "test.pml", tracked_pids={1})
+        self.assertEqual(result_status(summary), "partial")
+        path.write_text("bad,header\n", encoding="utf8")
+        self.assertEqual(result_status(dynamic._analyze_procmon_csv(str(path), "test.pml")), "failed")
+
+    async def test_snapshot_comparison_keeps_key_context_and_missing_sources(self):
+        self.output.mkdir()
+        for phase in ("before", "after"):
+            path = self.output / f"reg_hkcu_{phase}.reg"
+            path.write_text(f'Windows Registry Editor Version 5.00\n[HKCU\\{phase}]\n"x"="same"\n', encoding="utf-16")
+        diff = await dynamic.regshot_snapshot("compare", workspace_dir=str(self.output))
+        self.assertEqual(result_status(diff), "partial")
+        self.assertIn("HKLM RunOnce: unavailable", diff)
+        self.assertIn('[+ADDED] [HKCU\\after] "x"="same"', diff)
+        self.assertIn('[-REMOVED] [HKCU\\before] "x"="same"', diff)
+
+    async def test_disabled_and_failed_capture_never_launch(self):
+        with patch.object(playbooks, "launch_process_in_job") as launch, \
+             patch.object(playbooks, "procmon_start", AsyncMock(return_value="[-] Tool Unavailable: capture")):
+            result = await playbooks.execute_with_monitoring(str(self.sample))
+            self.assertEqual(result_status(result), "skipped")
+            os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+            result = await playbooks.execute_with_monitoring(str(self.sample))
+            self.assertEqual(result_status(result), "failed")
+            launch.assert_not_called()
+
+    async def test_mocked_capture_covers_scan_and_cleanup(self):
+        events = []
+        proc = Mock(pid=101)
+        os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+
+        async def start(output_path):
+            events.append("start")
+            Path(output_path).write_bytes(b"synthetic")
+            return "=== ProcMon Started ==="
+
+        async def memory(**kwargs):
+            events.append("scan")
+            raise asyncio.TimeoutError
+
+        async def stop(**kwargs):
+            events.append("stop")
+            self.assertEqual(kwargs["tracked_pids"], {101, 102})
+            return "counts"
+
+        def terminate(*args, **kwargs):
+            events.append("terminate")
+            return [101, 102], []
+
+        with patch.multiple(
+            playbooks,
+            procmon_start=start,
+            procmon_stop=stop,
+            procmon_clean_stop_verified=lambda: True,
+            regshot_snapshot=AsyncMock(return_value="snapshot"),
+            launch_process_in_job=Mock(return_value=(proc, 777)),
+            get_process_tree_info=Mock(return_value=[{"pid": 102, "name": "child.exe"}]),
+            hollows_hunter_scan=memory,
+            kill_process_tree=terminate,
+            close_job_object=Mock(),
+            detect_dropped_files=AsyncMock(return_value="host changes"),
+        ), patch.object(playbooks.psutil, "pid_exists", return_value=False):
+            result = await playbooks.behavioral_full(str(self.sample), duration=1)
+        self.assertEqual(events, ["start", "scan", "terminate", "stop"])
+        data, text = self.read_report()
+        self.assertIn("Memory=failed", result)
+        self.assertEqual(data["status"], "partial")
+        self.assertTrue(all(data["cleanup"].values()))
+        self.assertIn("counts", text)
+        self.assertIn("Recent file changes [ok, host]", text)
+
+    async def test_verifier_marks_incomplete_checks(self):
+        from scripts import verify_all_tools as verify
+
+        with patch.object(verify, "results", []), patch("builtins.print"):
+            for msg, expected in (
+                ("[-] Tool Unavailable: example", "UNAVAILABLE"),
+                ("[-] Security Refusal: blocked", "FAIL"),
+                ("Error: Refused. Feature 'EXAMPLE' is disabled", "SKIP"),
+                ("Report status: partial", "WARN"),
+                ("Report status: ok", "PASS"),
+                (None, "FAIL"),
+            ):
+                await verify.run_test("test", "fixture", AsyncMock(return_value=msg)())
+                self.assertEqual(verify.results[-1]["status"], expected)
+
+    async def test_early_exit_and_cleanup_on_cancellation(self):
+        events = []
+        started = asyncio.Event()
+        os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+
+        async def start(output_path):
+            Path(output_path).write_bytes(b"synthetic")
+            return "=== ProcMon Started ==="
+
+        async def stop(**kwargs):
+            events.append("stop")
+            return "counts"
+
+        def terminate(*args, **kwargs):
+            events.append("terminate")
+            return [42], []
+
+        def observe(pid):
+            started.set()
+            return []
+
+        with patch.multiple(
+            playbooks,
+            procmon_start=start,
+            procmon_stop=stop,
+            procmon_clean_stop_verified=lambda: True,
+            launch_process_in_job=Mock(return_value=(Mock(pid=42), 789)),
+            get_process_tree_info=observe,
+            kill_process_tree=terminate,
+            close_job_object=Mock(),
+            detect_dropped_files=AsyncMock(return_value="no changes"),
+        ), patch.object(playbooks.psutil, "pid_exists", return_value=False):
+            task = asyncio.create_task(playbooks.execute_with_monitoring(str(self.sample)))
+            await asyncio.wait_for(started.wait(), timeout=5)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+        self.assertEqual(events, ["terminate", "stop"])
+        self.assertFalse(playbooks._DYNAMIC_LOCK.locked())
+
+    async def test_recent_file_changes_not_attributed_to_the_target(self):
+        records = self.root / "records"
+        records.mkdir()
+        for i in range(45):
+            (records / f"record{i}.dat").write_bytes(b"benign")
+        result = await dynamic.detect_dropped_files(60, [str(records)], include_all=True)
+        self.assertIn("unrelated processes", result)
+        self.assertEqual(result.count("SHA256:"), 45)
+
+    async def test_ioc_report_flags_missing_inputs_and_reads_late_strings(self):
+        with patch.multiple(
+            playbooks,
+            sigcheck_analyze=AsyncMock(return_value="signed"),
+            pe_info=AsyncMock(return_value="pe info"),
+            capa_analyze=AsyncMock(return_value="[-] Tool Unavailable: CAPA"),
+            strings_extract=AsyncMock(return_value="lines\n" * 6000 + "https://demo.example.com"),
+        ):
+            result = await playbooks.generate_ioc_report(str(self.sample))
+        self.assertEqual(result_status(result), "partial")
+        report = (self.output / "fixture_ioc_report.md").read_text(encoding="utf8")
+        self.assertIn("CAPA=unavailable", report)
+        self.assertIn("example[.]com", report)

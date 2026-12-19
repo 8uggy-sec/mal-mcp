@@ -360,7 +360,7 @@ class TestSecurityHardening(unittest.IsolatedAsyncioTestCase):
             self.assertIn("STAGE 2: Deep Static Triage of Unpacked Binary", res)
             self.assertIn("=== File Hashes ===", res)
             self.assertNotIn("Security Refusal", res)
-            self.assertIn("Inner code and structures are now fully exposed", res)
+            self.assertIn("Stage 2 completed.", res)
 
     async def test_unpack_and_triage_stage3_not_misleading_on_refusal(self):
         """Verify Stage 3 does not claim success when Stage 2 triage is refused."""

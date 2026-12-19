@@ -8,7 +8,7 @@ from pathlib import Path
 import pefile
 
 from ..config import resolve_tool, TEMP_DIR
-from ..helpers import run_command_async, safe_truncate
+from ..helpers import run_command_async
 from ..security import require_sample_file, validate_output_path, wrap_untrusted_data, get_output_root
 from .static import die_analyze, entropy_analysis
 
@@ -83,7 +83,7 @@ async def pe_sieve_scan(pid: int, output_dir: str = r"C:\temp\mal_mcp\pe_sieve")
     triage = _triage_dump_directory(resolved_out)
     lines.extend(triage)
 
-    return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="PE-SIEVE INJECTION SCAN")
+    return wrap_untrusted_data("\n".join(lines), label="PE-SIEVE INJECTION SCAN")
 
 
 async def hollows_hunter_scan(
@@ -141,7 +141,14 @@ async def hollows_hunter_scan(
     triage = _triage_dump_directory(resolved_out)
     lines.extend(triage)
 
-    return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="HOLLOWS HUNTER SCAN")
+    if stderr:
+        lines.append(stderr)
+    result = wrap_untrusted_data("\n".join(lines), label="HOLLOWS HUNTER SCAN")
+    if code == -1 or not stdout.strip():
+        return f"[-] Memory scan did not return usable output (code {code})\n{result}"
+    if code:
+        return f"[!] Partial memory scan, review exit code {code}\n{result}"
+    return result
 
 
 async def procdump_process(pid: int, output_dir: str = r"C:\temp\mal_mcp\dumps", full_memory: bool = True) -> str:
@@ -228,7 +235,7 @@ async def de4dot_deobfuscate(file_path: str, output_file: str = "") -> str:
         lines.append(f"Status:      No changes made or deobfuscation failed (code {code})\n")
         lines.append(f"Log:\n{stdout}\n{stderr}")
 
-    return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="DE4DOT DEOBFUSCATION")
+    return wrap_untrusted_data("\n".join(lines), label="DE4DOT DEOBFUSCATION")
 
 
 async def extract_pe_overlay(file_path: str, output_path: str = "") -> str:
@@ -298,7 +305,7 @@ async def extract_pe_overlay(file_path: str, output_path: str = "") -> str:
             "Next: Analyze the carved payload with 'die_analyze', 'strings_extract', or 'get_file_hash'."
         ]
 
-        return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="PE OVERLAY CARVE")
+        return wrap_untrusted_data("\n".join(lines), label="PE OVERLAY CARVE")
     finally:
         if pe:
             try:
@@ -416,7 +423,7 @@ async def unpack_detect_and_try_structured(file_path: str, output_file: str = ""
         "success": success,
         "engine": engine,
         "unpacked_file": unpacked_path,
-        "report": wrap_untrusted_data(safe_truncate("\n".join(lines)), label="UNPACKING REPORT")
+        "report": wrap_untrusted_data("\n".join(lines), label="UNPACKING REPORT")
     }
 
 
@@ -473,4 +480,4 @@ async def injection_scan_all(
             except Exception:
                 pass
 
-    return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="INJECTION SCAN ALL")
+    return wrap_untrusted_data("\n".join(lines), label="INJECTION SCAN ALL")

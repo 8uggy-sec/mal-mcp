@@ -139,7 +139,7 @@ async def capa_analyze(file_path: str, verbose: bool = False) -> str:
 
 @mcp.tool()
 async def yara_scan(file_path: str, rules_path: Optional[str] = None, rule_string: Optional[str] = None) -> str:
-    """Scan a target file with YARA rules by specifying a rule file, directory, or inline rule."""
+    """Use inline or file rules, MAL_MCP_YARA_RULES, installed rules, or the bundled PE structural checks."""
     return await static.yara_scan(file_path, rules_path=rules_path, rule_string=rule_string)
 
 
@@ -417,7 +417,7 @@ async def ida_launch_and_wait(binary_path: str, wait_timeout: int = 45) -> str:
 
 @mcp.tool()
 async def triage_full(file_path: str) -> str:
-    """Run full automated static triage pipeline: Hashes, PE structure, DIE, Entropy, CAPA, FLOSS, YARA."""
+    """Run eight static checks and save redacted JSON and text reports with stage outcomes."""
     return await playbooks.triage_full(file_path=file_path)
 
 
@@ -439,7 +439,7 @@ async def behavioral_full(
     arguments: Optional[Union[List[str], str]] = None,
     duration: int = 30
 ) -> str:
-    """Run full automated dynamic behavioral analysis: Regshot baseline -> Procmon -> Execute -> Diff."""
+    """Report observed process tree activity separately from host snapshots, file changes and memory scan results."""
     return await playbooks.behavioral_full(executable=executable, arguments=arguments, duration=duration)
 
 

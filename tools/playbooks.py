@@ -6,31 +6,31 @@ import io
 import os
 import re
 import shlex
-import subprocess
 import time
-from typing import Optional, Union, List
+from typing import Optional, Union
 import psutil
 
-from ..config import resolve_tool, TEMP_DIR
+from ..config import resolve_tool
 from ..helpers import (
     run_command_async,
     run_powershell_async,
     safe_truncate,
     get_process_tree_info,
     kill_process_tree,
-    create_job_object,
-    assign_process_to_job,
     close_job_object,
     launch_process_in_job,
     get_run_temp_dir,
 )
+from ..reporting import RunReport, result_status
 from ..security import (
+    collect_full_output,
     feature_enabled,
     require_sample_file,
     validate_dynamic_target,
     validate_output_path,
     wrap_untrusted_data,
     get_output_root,
+    redact_credentials,
 )
 
 _DYNAMIC_LOCK = asyncio.Lock()
@@ -45,9 +45,9 @@ from .static import (
     sigcheck_analyze,
     strings_extract
 )
-from .dynamic import procmon_start, procmon_stop, procmon_running, procmon_clean_stop_verified, regshot_snapshot, detect_dropped_files
+from .dynamic import procmon_start, procmon_stop, procmon_clean_stop_verified, regshot_snapshot, detect_dropped_files
 from .network import is_public_ioc_ip
-from .injection import hollows_hunter_scan, unpack_detect_and_try, unpack_detect_and_try_structured
+from .injection import hollows_hunter_scan, unpack_detect_and_try_structured
 
 
 async def triage_full(file_path: str) -> str:
@@ -57,444 +57,159 @@ async def triage_full(file_path: str) -> str:
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
-    report = [
-        "=" * 65,
-        "FLARE-VM FULL STATIC TRIAGE REPORT",
-        "=" * 65,
-        f"Target File: {file_path}\n",
+    run_dir = get_run_temp_dir("static")
+    report = RunReport("FLARE-VM FULL STATIC TRIAGE REPORT", file_path)
+    stages = [
+        ("Hashes", get_file_hash, {}),
+        ("Signature", sigcheck_analyze, {}),
+        ("PE", pe_info, {}),
+        ("DIE", die_analyze, {}),
+        ("Entropy", entropy_analysis, {}),
+        ("CAPA", capa_analyze, {}),
+        ("FLOSS", floss_extract_strings, {"min_length": 6}),
+        ("YARA", yara_scan, {}),
     ]
-
-    # 1. Hashes
-    report.append("--- 1. File Hashes ---")
-    try:
-        report.append(await get_file_hash(file_path))
-    except Exception as e:
-        report.append(f"Hash calculation error: {e}")
-    report.append("")
-
-    # 2. Digital Signature (Authenticode)
-    report.append("--- 2. Authenticode Digital Signature (sigcheck) ---")
-    try:
-        report.append(await sigcheck_analyze(file_path))
-    except Exception as e:
-        report.append(f"Signature check error: {e}")
-    report.append("")
-
-    # 3. PE Headers, Imphash, Checksec & Capabilities
-    report.append("--- 3. PE Structure, Imphash & Capability Profile ---")
-    try:
-        report.append(await pe_info(file_path))
-    except Exception as e:
-        report.append(f"PE structure error: {e}")
-    report.append("")
-
-    # 4. DetectItEasy
-    report.append("--- 4. Compiler & Packer Detection (DIE) ---")
-    try:
-        report.append(await die_analyze(file_path))
-    except Exception as e:
-        report.append(f"DIE error: {e}")
-    report.append("")
-
-    # 5. Section Entropy & RWX Anomalies
-    report.append("--- 5. PE Section Entropy & Anomaly Analysis ---")
-    try:
-        report.append(await entropy_analysis(file_path))
-    except Exception as e:
-        report.append(f"Entropy analysis error: {e}")
-    report.append("")
-
-    # 6. CAPA
-    report.append("--- 6. Capability Detection (CAPA) ---")
-    try:
-        report.append(await capa_analyze(file_path))
-    except Exception as e:
-        report.append(f"CAPA error: {e}")
-    report.append("")
-
-    # 7. FLOSS Strings
-    report.append("--- 7. Deobfuscated Strings (FLOSS) ---")
-    try:
-        report.append(await floss_extract_strings(file_path, min_length=6))
-    except Exception as e:
-        report.append(f"FLOSS error: {e}")
-    report.append("")
-
-    # 8. YARA
-    report.append("--- 8. YARA Rule Matches ---")
-    try:
-        report.append(await yara_scan(file_path))
-    except Exception as e:
-        report.append(f"YARA error: {e}")
-    report.append("")
-
-    report.append("=" * 65)
-    report.append("END OF STATIC TRIAGE REPORT")
-    report.append("=" * 65)
-
-    return safe_truncate("\n".join(report), max_chars=40000)
+    with collect_full_output():
+        for name, analyze, options in stages:
+            try:
+                output = await analyze(file_path, **options)
+            except Exception as exc:
+                output = f"[-] {name} failed: {exc}"
+            report.add(name, output)
+    return report.save(run_dir)
 
 
 async def execute_with_monitoring(
-    executable: str,
-    arguments: Optional[Union[list[str], str]] = None,
-    duration: int = 30
+    executable: str, arguments: Optional[Union[list[str], str]] = None, duration: int = 30
 ) -> str:
-    """Execute a binary under Procmon capture with process tree tracking and dropped files detection."""
-    if _DYNAMIC_LOCK.locked():
-        return "[-] Refusal: Another dynamic analysis is already running. Concurrent sessions are forbidden for host stability."
-
-    async with _DYNAMIC_LOCK:
-        try:
-            exe_path = validate_dynamic_target(executable)
-            executable = str(exe_path)
-        except Exception as e:
-            return f"[-] Security Refusal: {e}"
-
-        duration = max(1, min(300, int(duration)))
-        start_time = time.time()
-        deadline = start_time + duration
-        run_dir = get_run_temp_dir("exec_mon")
-        pml = str(run_dir / "exec_mon.pml")
-        csv = str(run_dir / "exec_mon.csv")
-
-        arg_list: list[str] = []
-        if arguments:
-            if isinstance(arguments, list):
-                arg_list = [str(a) for a in arguments if str(a).strip()]
-            elif isinstance(arguments, str) and arguments.strip():
-                arg_list = shlex.split(arguments, posix=False)
-        args_display = " ".join(arg_list)
-
-        target_pid = None
-        target_proc = None
-        job_handle = None
-        all_tree_procs = []
-        killed = []
-        remaining_procs = []
-        proc_summary = ""
-        dropped = ""
-        procmon_started = False
-        cleanup_status = {
-            "target_terminated": False,
-            "procmon_stopped": False,
-        }
-
-        try:
-            # 1. Start ProcMon
-            procmon_start_msg = await procmon_start(output_path=pml)
-            if not os.path.isfile(pml) or os.path.getsize(pml) == 0:
-                return (
-                    f"[-] Containment Precheck Failed: ProcMon did not initialize backing PML ({pml}).\n"
-                    f"ProcMon Status: {procmon_start_msg}\n"
-                    f"Execution ABORTED to prevent running target without forensic monitoring."
-                )
-            procmon_started = True
-
-            # 2. Launch target fail-closed suspended inside Win32 Job Object
-            target_proc, job_handle = launch_process_in_job(
-                [executable] + arg_list,
-                job_handle=None,
-                cwd=str(run_dir)
-            )
-            target_pid = target_proc.pid
-
-            # 3. Monitor process tree over duration using single absolute deadline clock
-            poll_interval = 2
-            while time.time() < deadline:
-                sleep_sec = min(poll_interval, max(0.1, deadline - time.time()))
-                await asyncio.sleep(sleep_sec)
-                if target_pid:
-                    tree = get_process_tree_info(target_pid)
-                    for item in tree:
-                        if item not in all_tree_procs:
-                            all_tree_procs.append(item)
-        finally:
-            async def _do_cleanup():
-                nonlocal killed, remaining_procs, proc_summary, dropped, cleanup_status, job_handle
-                if target_pid:
-                    try:
-                        killed, remaining_procs = kill_process_tree(target_pid, job_handle=job_handle, close_job=False)
-                        cleanup_status["target_terminated"] = (len(remaining_procs) == 0 and not psutil.pid_exists(target_pid))
-                    except Exception:
-                        cleanup_status["target_terminated"] = False
-                else:
-                    cleanup_status["target_terminated"] = True
-
-                if target_proc:
-                    try:
-                        target_proc.kill()
-                    except Exception:
-                        pass
-
-                if job_handle:
-                    try:
-                        close_job_object(job_handle)
-                        job_handle = None
-                    except Exception:
-                        pass
-
-                # Stop ProcMon gracefully and convert PML to CSV
-                if procmon_started:
-                    try:
-                        proc_summary = await procmon_stop(pml_path=pml, csv_path=csv, filter_process=os.path.basename(executable))
-                    except Exception as e:
-                        proc_summary = f"Error stopping ProcMon: {e}"
-                    cleanup_status["procmon_stopped"] = procmon_clean_stop_verified()
-                else:
-                    cleanup_status["procmon_stopped"] = not procmon_running()
-
-                # Detect dropped files
-                try:
-                    elapsed = int(time.time() - start_time) + 5
-                    dropped = await detect_dropped_files(since_seconds=elapsed)
-                except Exception as e:
-                    dropped = f"Error detecting dropped files: {e}"
-
-            cleanup_coro = _do_cleanup()
-            try:
-                await asyncio.shield(cleanup_coro)
-            except asyncio.CancelledError:
-                try:
-                    await cleanup_coro
-                except Exception:
-                    pass
-                raise
-
-        tree_str = f"Spanned Processes: {len(all_tree_procs)}\n"
-        for p in all_tree_procs:
-            tree_str += f"  - PID {p['pid']}: {p['name']} ({p.get('cmdline', '')[:60]})\n"
-
-        return (
-            f"=== Execution with Monitoring ({duration}s) ===\n"
-            f"Executable:   {executable} {args_display}\n"
-            f"Artifact Dir: {run_dir}\n"
-            f"Target PID:   {target_pid} (Terminated PIDs: {killed})\n"
-            f"Cleanup:      Target Terminated: {cleanup_status['target_terminated']} | ProcMon Stopped: {cleanup_status['procmon_stopped']}\n\n"
-            f"--- Process Tree ---\n{tree_str}\n"
-            f"{wrap_untrusted_data(proc_summary, max_chars=4000, label='PROCMON SUMMARY')}\n\n"
-            f"{wrap_untrusted_data(dropped, max_chars=4000, label='DROPPED FILES')}"
-        )
+    """Monitor a target with ProcMon and report recent host file changes separately."""
+    return await _monitored_run(executable, arguments, duration, full=False)
 
 
 async def behavioral_full(
-    executable: str,
-    arguments: Optional[Union[list[str], str]] = None,
-    duration: int = 30
+    executable: str, arguments: Optional[Union[list[str], str]] = None, duration: int = 30
 ) -> str:
-    """Run full automated dynamic behavioral analysis with guaranteed fail-closed containment, process tree tracking, injection scan, ProcMon capture, and Registry diff."""
+    """Include system snapshots and a host memory scan in the monitored run."""
+    return await _monitored_run(executable, arguments, duration, full=True)
+
+
+async def _observe(report, name, operation, scope="host"):
+    """Keep a failed observation visible without skipping the remaining cleanup."""
+    try:
+        with collect_full_output():
+            output = await operation
+    except asyncio.TimeoutError:
+        output = "[-] Observation timed out."
+    except Exception as exc:
+        output = f"[-] {name} failed: {exc}"
+    report.add(name, output, scope=scope)
+    return output
+
+
+async def _monitored_run(executable, arguments, duration, *, full):
     if _DYNAMIC_LOCK.locked():
         return "[-] Refusal: Another dynamic analysis is already running. Concurrent sessions are forbidden for host stability."
+    if not feature_enabled("MAL_MCP_ENABLE_DYNAMIC"):
+        return "Error: Refused. Feature 'MAL_MCP_ENABLE_DYNAMIC' is disabled by default for security."
 
     async with _DYNAMIC_LOCK:
         try:
-            exe_path = validate_dynamic_target(executable)
-            executable = str(exe_path)
-        except Exception as e:
-            return f"[-] Security Refusal: {e}"
+            executable = str(validate_dynamic_target(executable))
+        except Exception as exc:
+            return f"[-] Security Refusal: {exc}"
 
         duration = max(1, min(300, int(duration)))
-        start_time = time.time()
-        deadline = start_time + duration
-        run_dir = get_run_temp_dir("behav")
-        pml = str(run_dir / "behav_procmon.pml")
-        csv = str(run_dir / "behav_procmon.csv")
+        args = shlex.split(arguments, posix=False) if isinstance(arguments, str) else arguments or []
+        prefix = "behav" if full else "exec_mon"
+        run_dir = get_run_temp_dir(prefix)
+        pml = str(run_dir / f"{prefix}_procmon.pml")
+        csv_path = str(run_dir / f"{prefix}_procmon.csv")
+        report = RunReport("Behavioral analysis" if full else "Execution with monitoring", executable)
+        if full:
+            await _observe(report, "Baseline", regshot_snapshot("before", workspace_dir=str(run_dir)))
 
-        arg_list: list[str] = []
-        if arguments:
-            if isinstance(arguments, list):
-                arg_list = [str(a) for a in arguments if str(a).strip()]
-            elif isinstance(arguments, str) and arguments.strip():
-                arg_list = shlex.split(arguments, posix=False)
-        args_display = " ".join(arg_list)
+        # Require a positive start response AND a new nonempty backing file.
+        ready = await _observe(report, "Capture", procmon_start(output_path=pml))
+        if not ready.startswith("=== ProcMon Started ==="):
+            report.add("Execution", "[-] Skipped: ProcMon did not confirm readiness.", scope="target")
+            return report.save(run_dir)
 
-        report = [
-            "=" * 65,
-            "FLARE-VM FULL BEHAVIORAL ANALYSIS REPORT",
-            "=" * 65,
-            f"Executable:   {executable}",
-            f"Arguments:    {args_display}",
-            f"Artifact Dir: {run_dir}",
-            f"Duration:     {duration}s\n"
-        ]
-
-        target_pid = None
-        target_proc = None
-        job_handle = None
-        all_tree_procs = []
-        killed = []
-        remaining_procs = []
-        mem_scan = ""
-        proc_summary = ""
-        dropped_files = ""
-        reg_diff = ""
-        procmon_started = False
-
-        cleanup_status = {
-            "target_terminated": False,
-            "procmon_stopped": False,
-        }
-
+        target_proc = job_handle = None
+        observed = {}
+        start = time.monotonic()
         try:
-            # 1. Baseline
-            report.append("--- Step 1: System & Registry Baseline ---")
-            report.append(await regshot_snapshot("before", workspace_dir=str(run_dir)))
-            report.append("")
-
-            # 2. Start ProcMon
-            report.append("--- Step 2: Start ProcMon ---")
-            procmon_start_msg = await procmon_start(output_path=pml)
-            report.append(procmon_start_msg)
-            report.append("")
-            # Fail-closed check for ProcMon
-            if not os.path.isfile(pml) or os.path.getsize(pml) == 0:
-                report.append(f"[-] Containment Precheck Failed: ProcMon failed to allocate PML ({pml}). Dynamic execution ABORTED.")
-                return "\n".join(report)
-            procmon_started = True
-
-            # 3. Launch Target fail-closed suspended inside Win32 Job Object
-            report.append("--- Step 3: Executing Target & Tracking Process Tree ---")
+            if not os.path.isfile(pml) or not os.path.getsize(pml):
+                raise RuntimeError("ProcMon backing file missing or empty. Execution aborted.")
             target_proc, job_handle = launch_process_in_job(
-                [executable] + arg_list,
-                job_handle=None,
-                cwd=str(run_dir)
+                [executable] + [str(a) for a in args if str(a).strip()],
+                job_handle=None, cwd=str(run_dir),
             )
-            target_pid = target_proc.pid
-            report.append(f"Target launched with PID: {target_pid} (Win32 Job Object containment active)")
+            observed[target_proc.pid] = os.path.basename(executable)
+            report.add("Execution", f"Target PID {target_proc.pid}, requested window {duration}s", scope="target")
+            start = time.monotonic()
+            deadline = start + duration
+            reserve = (8 if duration >= 20 else 2) if full else 0
+            while True:
+                for item in get_process_tree_info(target_proc.pid):
+                    observed[item["pid"]] = item["name"]
+                delay = deadline - reserve - time.monotonic()
+                if delay <= 0:
+                    break
+                await asyncio.sleep(min(2.0, delay))
 
-            # 4. Continuous Process Tree Monitoring during execution using single absolute deadline clock
-            report.append(f"\n--- Step 4: Monitoring Execution ({duration}s) ---")
-            scan_reserve = 8 if duration >= 20 else 2
-            monitor_deadline = deadline - scan_reserve
-
-            poll_interval = 2
-            while time.time() < monitor_deadline:
-                sleep_sec = min(poll_interval, max(0.1, monitor_deadline - time.time()))
-                await asyncio.sleep(sleep_sec)
-                if target_pid:
-                    current_tree = get_process_tree_info(target_pid)
-                    for p in current_tree:
-                        if p not in all_tree_procs:
-                            all_tree_procs.append(p)
-
-            if all_tree_procs:
-                report.append(f"Discovered {len(all_tree_procs)} process tree member(s):")
-                for p in all_tree_procs:
-                    report.append(f"  [+] PID {p['pid']:<6} {p['name']:<25} {p.get('cmdline', '')[:80]}")
-            else:
-                report.append("No active child processes detected.")
-            report.append("")
-
-            # Stop ProcMon before Hollows Hunter runs so scanner activity does not bloat the PML.
-            try:
-                proc_summary = await procmon_stop(pml_path=pml, csv_path=csv, ignore_noise=True)
-            except Exception as e:
-                proc_summary = f"Error stopping ProcMon: {e}"
-            cleanup_status["procmon_stopped"] = procmon_clean_stop_verified()
-
-            # 5. Mid-Flight In-Memory Injection Scan (BEFORE killing process, within remaining deadline budget)
-            report.append("--- Step 5: Mid-Flight Memory Injection Scan (Hollows Hunter) ---")
-            rem_budget = max(5, int(deadline - time.time()))
-            try:
-                mem_scan = await asyncio.wait_for(
-                    hollows_hunter_scan(output_dir=str(run_dir / "hollows")),
-                    timeout=rem_budget
-                )
-                report.append(wrap_untrusted_data(mem_scan, max_chars=4000, label="HOLLOWS HUNTER SCAN"))
-            except asyncio.TimeoutError:
-                report.append(f"Hollows Hunter mid-flight scan exceeded remaining deadline ({rem_budget}s). Skipped to prioritize teardown.")
-            except Exception as e:
-                report.append(f"Memory scan error: {e}")
-            report.append("")
-
+            if full:
+                # Keep capturing through the scan. Its own events stay outside the PID set.
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    await _observe(report, "Memory", asyncio.wait_for(
+                        hollows_hunter_scan(output_dir=str(run_dir / "hollows")), timeout=remaining,
+                    ))
+                else:
+                    report.add("Memory", "[-] Skipped: observation window ended.", scope="host")
+                for item in get_process_tree_info(target_proc.pid):
+                    observed[item["pid"]] = item["name"]
+        except Exception as exc:
+            report.add("Execution", f"[-] Execution failed: {exc}", scope="target")
         finally:
-            async def _do_teardown():
-                nonlocal killed, remaining_procs, proc_summary, dropped_files, reg_diff, cleanup_status, job_handle
-                # 6. Terminate Malware Process Tree
-                report.append("--- Step 6: Terminating Malware Process Tree ---")
-                if target_pid:
-                    try:
-                        killed, remaining_procs = kill_process_tree(target_pid, job_handle=job_handle, close_job=False)
-                        report.append(f"Terminated PIDs: {killed}")
-                        cleanup_status["target_terminated"] = (len(remaining_procs) == 0 and not psutil.pid_exists(target_pid))
-                    except Exception as e:
-                        report.append(f"Error terminating process tree: {e}")
-                        cleanup_status["target_terminated"] = False
-                else:
-                    cleanup_status["target_terminated"] = True
-
-                if target_proc:
-                    try:
-                        target_proc.kill()
-                    except Exception:
-                        pass
-
-                if job_handle:
-                    try:
-                        close_job_object(job_handle)
-                        job_handle = None
-                    except Exception:
-                        pass
-                report.append("")
-
-                # 7. ProcMon Activity Results (capture is normally stopped before memory scan)
-                report.append("--- Step 7: ProcMon Activity Results ---")
-                if procmon_started:
-                    if not proc_summary or procmon_running():
-                        try:
-                            proc_summary = await procmon_stop(pml_path=pml, csv_path=csv, ignore_noise=True)
-                        except Exception as e:
-                            proc_summary = f"Error stopping ProcMon: {e}"
-                    cleanup_status["procmon_stopped"] = procmon_clean_stop_verified()
-                    report.append(wrap_untrusted_data(proc_summary, max_chars=4000, label="PROCMON SUMMARY"))
-                else:
-                    cleanup_status["procmon_stopped"] = not procmon_running()
-                    report.append("ProcMon was not started.")
-                report.append("")
-
-                # 8. Dropped Files Detection
-                report.append("--- Step 8: Dropped & Modified Files ---")
+            # Terminate the supervised process tree before stopping capture. Never
+            # let failure to export or summarize evidence delay target cleanup.
+            terminated = target_proc is None
+            if target_proc is not None:
                 try:
-                    elapsed_time = int(time.time() - start_time) + 10
-                    dropped_files = await detect_dropped_files(since_seconds=elapsed_time)
-                    report.append(wrap_untrusted_data(dropped_files, max_chars=4000, label="DROPPED FILES"))
-                except Exception as e:
-                    report.append(f"Error detecting dropped files: {e}")
-                report.append("")
-
-                # 9. Registry Diff
-                report.append("--- Step 9: Post-Execution Registry & System Diff ---")
+                    _, remaining_pids = kill_process_tree(target_proc.pid, job_handle=job_handle, close_job=False)
+                    terminated = not remaining_pids and not psutil.pid_exists(target_proc.pid)
+                except Exception as exc:
+                    report.add("Termination", f"[-] Termination failed: {exc}", scope="target")
                 try:
-                    await regshot_snapshot("after", workspace_dir=str(run_dir))
-                    reg_diff = await regshot_snapshot("compare", workspace_dir=str(run_dir))
-                    report.append(reg_diff)
-                except Exception as e:
-                    report.append(f"Error diffing registry: {e}")
-                report.append("")
-
-            teardown_coro = _do_teardown()
-            try:
-                await asyncio.shield(teardown_coro)
-            except asyncio.CancelledError:
-                try:
-                    await teardown_coro
-                except Exception:
+                    target_proc.kill()
+                except (OSError, psutil.Error):
                     pass
+            if job_handle:
+                close_job_object(job_handle)
+
+            report.cleanup["target_terminated"] = terminated
+            stop = asyncio.create_task(_observe(
+                report, "ProcMon",
+                procmon_stop(pml_path=pml, csv_path=csv_path, tracked_pids=set(observed)),
+                scope="observed PIDs",
+            ))
+            try:
+                await asyncio.shield(stop)
+            except asyncio.CancelledError:
+                await stop
                 raise
+            report.cleanup["capture_stopped_and_exported"] = procmon_clean_stop_verified()
 
-        # 10. Hygiene advisory with verified cleanup status
-        report.append("=" * 65)
-        report.append("CLEANUP STATUS & VM HYGIENE REPORT:")
-        report.append(f"  - Target Process Terminated: {cleanup_status['target_terminated']}")
-        report.append(f"  - ProcMon Stopped:           {cleanup_status['procmon_stopped']}")
-        if all(cleanup_status.values()):
-            report.append("\nAll containment and forensic components successfully terminated and restored.")
-        else:
-            report.append("\n[!] WARNING: One or more cleanup steps could not be verified. Review report before next run.")
-        report.append("Remember to revert your Flare-VM snapshot before analyzing the next sample.")
-        report.append("=" * 65)
-
-        return safe_truncate("\n".join(report), max_chars=40000)
+        if observed:
+            report.add("Process tree", "\n".join(f"PID {pid}: {name}" for pid, name in observed.items()),
+                       scope="observed PIDs")
+            if full:
+                await _observe(report, "Post-execution snapshot", regshot_snapshot("after", workspace_dir=str(run_dir)))
+                await _observe(report, "Registry and system changes", regshot_snapshot("compare", workspace_dir=str(run_dir)))
+            await _observe(report, "Recent file changes", detect_dropped_files(
+                since_seconds=int(time.monotonic() - start) + 1, include_all=True,
+            ))
+        return report.save(run_dir)
 
 
 async def autoruns_analyze(filter_microsoft: bool = True, categories: str = "lste") -> str:
@@ -553,7 +268,7 @@ async def autoruns_analyze(filter_microsoft: bool = True, categories: str = "lst
             res.append(f"| ... | ... and {len(items) - 25} more omitted | ... | ... |")
         res.append("")
 
-    return wrap_untrusted_data(safe_truncate("\n".join(res), max_chars=40000), label="AUTORUNS ANALYSIS")
+    return wrap_untrusted_data("\n".join(res), label="AUTORUNS ANALYSIS")
 
 
 async def persistence_audit() -> str:
@@ -678,7 +393,7 @@ if ($services) {
 }
 """
     stdout, _, _ = await run_powershell_async(ps, timeout=60)
-    return wrap_untrusted_data(safe_truncate(stdout, max_chars=40000), label="PERSISTENCE AUDIT")
+    return wrap_untrusted_data(stdout, label="PERSISTENCE AUDIT")
 
 
 def _defang_text(text: str) -> str:
@@ -712,12 +427,13 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
 
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-    # 1. Hashes & Metadata
-    hashes_str = await get_file_hash(file_path)
-    sig_str = await sigcheck_analyze(file_path)
-    pe_str = await pe_info(file_path)
-    capa_str = await capa_analyze(file_path)
-    strings_raw = await strings_extract(file_path, min_length=5)
+    # Extract indicators before applying any MCP preview limits.
+    with collect_full_output():
+        hashes_str = await get_file_hash(file_path)
+        sig_str = await sigcheck_analyze(file_path)
+        pe_str = await pe_info(file_path)
+        capa_str = await capa_analyze(file_path)
+        strings_raw = await strings_extract(file_path, min_length=5)
 
     # 2. Extract Network Indicators from Strings
     raw_urls = set(re.findall(r"https?://[a-zA-Z0-9\-._~:/?#[\]@!$&'()*+,;=%]+", strings_raw, re.IGNORECASE))
@@ -741,22 +457,21 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
     raw_pdbs = set(re.findall(r"[a-zA-Z]:\\[^\x00-\x1f<>\":|?*]+\.pdb", strings_raw, re.IGNORECASE))
 
     # Defang indicators
-    defanged_urls = [_defang_text(u) for u in sorted(filtered_urls)[:15]]
-    defanged_ips = [_defang_text(ip) for ip in sorted(filtered_ips)[:15]]
+    defanged_urls = [_defang_text(u) for u in sorted(filtered_urls)]
+    defanged_ips = [_defang_text(ip) for ip in sorted(filtered_ips)]
 
     # 3. Extract Candidate Command Lines & Scripting Invocations
-    raw_cmd_lines = []
+    raw_cmd_lines = {}
     for line in strings_raw.splitlines():
         line_clean = line.strip()
         if len(line_clean) < 8 or len(line_clean) > 300:
             continue
         lower = line_clean.lower()
         if any(trigger in lower for trigger in ("cmd.exe", "powershell", "ping ", "del /", "reg add", "net user", "net localgroup", "wscript", "cscript", "bitsadmin", "certutil", "vssadmin", "schtasks", "sc.exe", "rundll32", "regsvr32", "mshta", "curl ", "wget ")):
-            if line_clean not in raw_cmd_lines:
-                raw_cmd_lines.append(line_clean)
+            raw_cmd_lines[line_clean] = None
 
     # 4. Extract Staged / Dropped File Paths
-    raw_file_paths = []
+    raw_file_paths = {}
     for line in strings_raw.splitlines():
         line_clean = line.strip()
         if len(line_clean) < 6 or len(line_clean) > 260 or line_clean.startswith("File:"):
@@ -764,8 +479,8 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
         m = re.search(r"(?:[a-zA-Z]:\\|%[a-zA-Z_]+%\\)(?:Users|ProgramData|Windows|temp|Documents|Downloads|AppData|Local|Roaming)\\[^\x00-\x1f<>\":|?* ]+\.(?:exe|dll|dat|bin|bat|cmd|vbs|ps1|tmp|txt|ico|png|jpg|sys)", line_clean, re.IGNORECASE)
         if m:
             fp = m.group(0)
-            if not fp.lower().endswith(".pdb") and fp not in raw_file_paths:
-                raw_file_paths.append(fp)
+            if not fp.lower().endswith(".pdb"):
+                raw_file_paths[fp] = None
 
     # 5. Extract MITRE ATT&CK TTPs and Capabilities from CAPA
     ttps = []
@@ -776,10 +491,14 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
                 ttps.append(line_s)
 
     # 6. Build Report
+    inputs = {"Hashes": hashes_str, "Signature": sig_str, "PE": pe_str, "CAPA": capa_str, "Strings": strings_raw}
+    statuses = {name: result_status(text) for name, text in inputs.items()}
+    partial = any(status != "ok" for status in statuses.values())
     report = [
         f"# Threat Intelligence & IOC Report: {base_name}",
         f"\n**Target File**: `{file_path}`",
-        f"**Analysis Mode**: Static & Capability Extraction",
+        "**Analysis Mode**: Static & Capability Extraction",
+        "Stage results: " + ", ".join(f"{name}={status}" for name, status in statuses.items()),
         f"**Generated**: {time.strftime('%Y-%m-%d %H:%M:%S')}\n",
         "---",
         "## 1. File Identification & Hashes\n",
@@ -819,7 +538,7 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
     report.append("---")
     report.append("## 5. Candidate Command Lines & Shell Invocations\n")
     if raw_cmd_lines:
-        for cmd in raw_cmd_lines[:15]:
+        for cmd in raw_cmd_lines:
             report.append(f"- `{cmd}`")
         report.append("")
     else:
@@ -828,7 +547,7 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
     report.append("---")
     report.append("## 6. Candidate Staged & Dropped File Paths\n")
     if raw_file_paths:
-        for fp in raw_file_paths[:15]:
+        for fp in raw_file_paths:
             report.append(f"- `{fp}`")
         report.append("")
     else:
@@ -837,12 +556,12 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
     report.append("---")
     report.append("## 7. MITRE ATT&CK Tactics & Capabilities (CAPA)\n")
     if ttps:
-        for t in ttps[:25]:
+        for t in ttps:
             report.append(f"- {t}")
     else:
         report.append("Refer to full CAPA report for complete MITRE ATT&CK mapping.")
 
-    report_content = "\n".join(report)
+    report_content = redact_credentials("\n".join(report))
 
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(report_content)
@@ -853,7 +572,8 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
         f"{report_content[:2500]}\n\n"
         f"[... Full report ({len(report_content)} characters) written to {output_path} ...]"
     )
-    return wrap_untrusted_data(res, label="IOC REPORT")
+    prefix = "[!] Partial IOC report. Review input stage results.\n" if partial else ""
+    return prefix + wrap_untrusted_data(res, label="IOC REPORT")
 
 
 async def unpack_and_triage(file_path: str) -> str:
@@ -910,8 +630,13 @@ async def unpack_and_triage(file_path: str) -> str:
         res_lines.append(f"Unpack Engine:    {unpack_meta.get('engine', 'auto')}")
         if triage_refused:
             res_lines.append("Stage 2 triage of the unpacked artifact was refused; see refusal details above.")
+        elif result_status(triage_res) != "ok":
+            res_lines.append("Stage 2 triage was incomplete. Review the stage statuses before drawing conclusions.")
         else:
-            res_lines.append("Inner code and structures are now fully exposed for decompilation or debugging.")
+            res_lines.append("Stage 2 completed. Verify the extracted artifact before further analysis.")
         res_lines.append("=" * 65)
 
-    return safe_truncate("\n".join(res_lines), max_chars=45000)
+    summary = safe_truncate("\n".join(res_lines), max_chars=45000)
+    if result_status(triage_res) != "ok":
+        return "[!] Partial triage\n" + summary
+    return summary

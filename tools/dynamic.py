@@ -8,9 +8,9 @@ import time
 from pathlib import Path
 from typing import Optional, Any, Dict
 import psutil
-from ..config import resolve_tool, TEMP_DIR
-from ..helpers import run_command_async, run_powershell_async, launch_gui_app, launch_gui_app_proc, safe_truncate
-from ..security import validate_output_path, wrap_untrusted_data, feature_enabled
+from ..config import resolve_tool
+from ..helpers import run_command_async, run_powershell_async, launch_gui_app, launch_gui_app_proc
+from ..security import get_output_root, validate_output_path, wrap_untrusted_data, feature_enabled
 
 _DEFAULT_PROCMON_PML = r"C:\temp\mal_mcp\procmon.pml"
 _PROC_PROCESS_NAMES = {"procmon.exe", "procmon64.exe"}
@@ -154,84 +154,103 @@ async def _export_procmon_csv(procmon_path: str, pml_path: str, csv_path: str) -
     return False, f"CSV export failed for {pml_path}: {detail or 'Process Monitor produced no CSV'}"
 
 
-def _analyze_procmon_csv(csv_path: str, pml_path: str, filter_process: str = "", ignore_noise: bool = True) -> str:
-    """Stream-analyze a ProcMon CSV export without loading the whole file into memory."""
-    total_events = 0
-    filtered_events = 0
-    file_ops = 0
-    reg_ops = 0
-    net_ops = 0
-    proc_ops = 0
-    unique_procs = set()
-    noise_count = 0
-
+def _analyze_procmon_csv(
+    csv_path: str, pml_path: str, filter_process: str = "", ignore_noise: bool = True,
+    *, tracked_pids: set[int] | None = None,
+) -> str:
+    """Read the complete export and keep only aggregate counts and a bounded name sample."""
+    total = selected = malformed = noise = outside = name_filtered = 0
+    file_ops = reg_ops = tcp_ops = udp_ops = proc_ops = 0
+    names = set()
+    more_names = False
+    noise_names = {name.casefold() for name in KNOWN_SYSTEM_NOISE}
+    wanted = filter_process.casefold()
     with open(csv_path, "rb") as bf:
-        prefix = bf.read(4)
+        prefix = bf.read(2)
         bf.seek(0)
-        if prefix.startswith(b"\xff\xfe") or prefix.startswith(b"\xfe\xff"):
-            text_stream = io.TextIOWrapper(bf, encoding="utf-16", errors="replace", newline="")
-        elif prefix.startswith(b"\xef\xbb\xbf"):
-            text_stream = io.TextIOWrapper(bf, encoding="utf-8-sig", errors="replace", newline="")
-        else:
-            text_stream = io.TextIOWrapper(bf, encoding="utf-8", errors="replace", newline="")
-
-        with text_stream:
-            reader = csv.reader(text_stream)
-            next(reader, None)  # header
-            for row in reader:
-                if not row:
-                    continue
-                total_events += 1
-                if len(row) >= 4:
-                    proc_name = row[1].replace("\x00", "").strip('" ')
-                    operation = row[3].replace("\x00", "").strip('" "')
-
-                    if filter_process and filter_process.lower() not in proc_name.lower():
-                        if total_events >= 100000:
-                            break
+        encoding = "utf-16" if prefix in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig"
+        with io.TextIOWrapper(bf, encoding=encoding, errors="replace", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            try:
+                headers = [h.strip().casefold() for h in next(reader, [])]
+                required = ["process name", "operation"]
+                if tracked_pids is not None:
+                    required.append("pid")
+                if any(h not in headers for h in required):
+                    return "[-] ProcMon CSV missing required columns: " + ", ".join(required)
+                name_col, op_col = headers.index("process name"), headers.index("operation")
+                pid_col = headers.index("pid") if tracked_pids is not None else None
+                last_col = max(name_col, op_col, pid_col or 0)
+                for row in reader:
+                    if not row:
                         continue
-
-                    if ignore_noise and proc_name in KNOWN_SYSTEM_NOISE:
-                        noise_count += 1
-                        if total_events >= 100000:
-                            break
+                    total += 1
+                    if len(row) <= last_col:
+                        malformed += 1
                         continue
-
-                    filtered_events += 1
-                    unique_procs.add(proc_name)
-
-                    if any(k in operation for k in ["CreateFile", "WriteFile", "ReadFile", "DeleteFile", "SetDispositionInformationFile"]):
+                    name = row[name_col].replace("\x00", "").strip()
+                    operation = row[op_col].replace("\x00", "").strip()
+                    if not name or not operation:
+                        malformed += 1
+                        continue
+                    if pid_col is not None:
+                        try:
+                            pid = int(row[pid_col].strip())
+                        except ValueError:
+                            malformed += 1
+                            continue
+                        if pid not in tracked_pids:
+                            outside += 1
+                            continue
+                    if wanted and wanted not in name.casefold():
+                        name_filtered += 1
+                        continue
+                    # Explicit PID scope takes precedence over the host noise list.
+                    if tracked_pids is None and ignore_noise and name.casefold() in noise_names:
+                        noise += 1
+                        continue
+                    selected += 1
+                    if len(names) < 30:
+                        names.add(name)
+                    elif name not in names:
+                        more_names = True
+                    if operation.startswith(("CreateFile", "WriteFile", "ReadFile", "DeleteFile", "SetDispositionInformationFile")):
                         file_ops += 1
-                    elif "Reg" in operation:
+                    elif operation.startswith("Reg"):
                         reg_ops += 1
-                    elif any(k in operation for k in ["TCP", "UDP"]):
-                        net_ops += 1
-                    elif any(k in operation for k in ["Process Create", "Thread Create", "Load Image"]):
+                    elif operation.startswith("TCP"):
+                        tcp_ops += 1
+                    elif operation.startswith("UDP"):
+                        udp_ops += 1
+                    elif operation.startswith(("Process Create", "Thread Create", "Load Image")):
                         proc_ops += 1
-
-                if total_events >= 100000:
-                    break
+            except csv.Error as exc:
+                return f"[-] ProcMon CSV parse failed at line {reader.line_num}: {exc}. Review {csv_path}"
 
     lines = [
         "=== ProcMon Analysis Summary ===",
         f"PML Log:        {pml_path}",
         f"CSV Log:        {csv_path} ({os.path.getsize(csv_path)} bytes)",
-        f"Raw Events:     {total_events}",
-        f"Filtered Events:{filtered_events} (Noise filtered: {noise_count})",
+        f"Raw Events:     {total}",
+        f"Filtered Events:{selected} (Noise filtered: {noise})",
+        f"Excluded: {outside} outside PID set, {name_filtered} by name, {malformed} malformed",
         "",
         "--- Event Breakdown ---",
         f"File Operations:     {file_ops}",
         f"Registry Operations: {reg_ops}",
-        f"Network Operations:  {net_ops}",
+        f"Network Operations:  {tcp_ops + udp_ops} (TCP {tcp_ops}, UDP {udp_ops}, no packet payloads)",
         f"Process Operations:  {proc_ops}",
+        f"Other Operations:    {selected - file_ops - reg_ops - tcp_ops - udp_ops - proc_ops}",
         "",
-        f"--- Active Monitored Processes ({len(unique_procs)}) ---",
+        "--- Active Monitored Processes (up to 30) ---",
+        *[f"  - {name}" for name in sorted(names)],
     ]
-    for p in sorted(unique_procs)[:30]:
-        lines.append(f"  - {p}")
-    if len(unique_procs) > 30:
-        lines.append(f"  ... and {len(unique_procs) - 30} more")
-
+    if more_names:
+        lines.append("  ... additional process names omitted, all events counted")
+    if tracked_pids is not None:
+        lines.insert(1, "Scope: observed process tree PIDs only. PID reuse and missed short-lived children can affect attribution.")
+    if malformed or not total or (tracked_pids is not None and not selected):
+        lines.insert(0, "[!] Partial ProcMon evidence: missing, malformed or unmatched events. Review the CSV.")
     return "\n".join(lines)
 
 
@@ -322,7 +341,8 @@ async def procmon_stop(
     pml_path: str = _DEFAULT_PROCMON_PML,
     csv_path: str = r"C:\temp\mal_mcp\procmon.csv",
     filter_process: str = "",
-    ignore_noise: bool = True
+    ignore_noise: bool = True,
+    *, tracked_pids: set[int] | None = None,
 ) -> str:
     """Stop Process Monitor cleanly, export captured PML to CSV, and analyze event operations with optional noise filtering."""
     if not feature_enabled("MAL_MCP_ENABLE_DYNAMIC"):
@@ -379,9 +399,12 @@ async def procmon_stop(
         return f"[-] ProcMon stopped, but {export_msg}"
     _PROCMON_SESSION["last_export_ok"] = True
 
-    summary = _analyze_procmon_csv(csv_path, pml_path, filter_process=filter_process, ignore_noise=ignore_noise)
+    summary = await asyncio.to_thread(
+        _analyze_procmon_csv, csv_path, pml_path, filter_process, ignore_noise,
+        tracked_pids=tracked_pids,
+    )
     if stop_msg:
-        summary = f"{stop_msg}\n{summary}"
+        summary = f"{summary}\n{stop_msg}"
     return summary
 
 
@@ -450,113 +473,103 @@ async def process_info(pid: int) -> str:
     return "\n".join(lines)
 
 
+def _snapshot_files(base: Path, phase: str) -> dict[str, Path]:
+    return {
+        "HKCU": base / f"reg_hkcu_{phase}.reg",
+        "HKLM Run": base / f"reg_hklm_{phase}.reg",
+        "HKLM RunOnce": base / f"reg_hklm_runonce_{phase}.reg",
+        "Scheduled tasks": base / f"tasks_{phase}.txt",
+        "Services": base / f"services_{phase}.txt",
+    }
+
+
+def _snapshot_entries(path: Path) -> set[str]:
+    """Compare registry values in key context, including multiline .reg values."""
+    registry = path.suffix == ".reg"
+    entries = set()
+    key = ""
+    continuation = ""
+    with path.open(encoding="utf-16" if registry else "utf-8-sig") as stream:
+        for line in stream:
+            line = line.strip()
+            if not line or line.startswith("Windows Registry Editor"):
+                continue
+            if not registry:
+                entries.add(line)
+            elif line.startswith("["):
+                key = line
+                entries.add(key)
+            else:
+                value = continuation + line
+                if value.endswith("\\"):
+                    continuation = value[:-1]
+                    continue
+                entries.add(f"{key} {value}")
+                continuation = ""
+    if continuation or (registry and not key):
+        raise ValueError("Incomplete registry export")
+    return entries
+
+
+def _compare_snapshots(base: Path) -> str:
+    lines = ["=== Registry & System Diff ===", "Host-wide changes. Attribution to the target is unconfirmed."]
+    partial = False
+    after = _snapshot_files(base, "after")
+    for label, before_path in _snapshot_files(base, "before").items():
+        try:
+            before = _snapshot_entries(validate_output_path(before_path))
+            current = _snapshot_entries(validate_output_path(after[label]))
+        except (ValueError, OSError) as exc:
+            lines.append(f"{label}: unavailable ({type(exc).__name__})")
+            partial = True
+            continue
+        added, removed = current - before, before - current
+        lines.append(f"{label}: {len(added)} added, {len(removed)} removed")
+        lines.extend(f"[+ADDED] {row}" for row in sorted(added))
+        lines.extend(f"[-REMOVED] {row}" for row in sorted(removed))
+    prefix = "[!] Partial snapshot coverage\n" if partial else ""
+    return prefix + wrap_untrusted_data("\n".join(lines), label="HOST SNAPSHOT DIFF")
+
+
 async def regshot_snapshot(action: str = "compare", workspace_dir: Optional[str] = None) -> str:
-    """Take a registry baseline ('before'), post-execution snapshot ('after'), or perform a differential comparison ('compare')."""
-    base_dir = validate_output_path(workspace_dir) if workspace_dir else TEMP_DIR
-    base_dir.mkdir(parents=True, exist_ok=True)
-    before_hkcu = base_dir / "reg_hkcu_before.reg"
-    before_hklm = base_dir / "reg_hklm_before.reg"
-    after_hkcu = base_dir / "reg_hkcu_after.reg"
-    after_hklm = base_dir / "reg_hklm_after.reg"
-    tasks_before = base_dir / "tasks_before.txt"
-    tasks_after = base_dir / "tasks_after.txt"
-    services_before = base_dir / "services_before.txt"
-    services_after = base_dir / "services_after.txt"
-
-    if action == "before":
-        ps = f"""
-reg export HKCU "{before_hkcu}" /y | Out-Null
-reg export HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run "{before_hklm}" /y | Out-Null
-Get-ScheduledTask | Select-Object TaskName, State | Out-File "{tasks_before}" -Encoding UTF8
-Get-Service | Select-Object Name, Status | Out-File "{services_before}" -Encoding UTF8
-Write-Output "Registry and autostart baseline snapshot created."
-"""
-        stdout, _, _ = await run_powershell_async(ps, timeout=90)
-        return stdout
-
-    elif action == "after":
-        ps = f"""
-reg export HKCU "{after_hkcu}" /y | Out-Null
-reg export HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run "{after_hklm}" /y | Out-Null
-Get-ScheduledTask | Select-Object TaskName, State | Out-File "{tasks_after}" -Encoding UTF8
-Get-Service | Select-Object Name, Status | Out-File "{services_after}" -Encoding UTF8
-Write-Output "Post-execution snapshot created."
-"""
-        stdout, _, _ = await run_powershell_async(ps, timeout=90)
-        return stdout
-
-    elif action == "compare":
-        ps = f"""
-Write-Output "=== Registry & System Diff ==="
-
-# 1. Compare HKCU
-if ((Test-Path "{before_hkcu}") -and (Test-Path "{after_hkcu}")) {{
-    $before = Get-Content "{before_hkcu}" -Encoding Unicode -ErrorAction SilentlyContinue
-    $after = Get-Content "{after_hkcu}" -Encoding Unicode -ErrorAction SilentlyContinue
-    $diff = Compare-Object $before $after -ErrorAction SilentlyContinue | Select-Object -First 100
-    if ($diff) {{
-        Write-Output "--- HKCU Changes ($($diff.Count)) ---"
-        $diff | ForEach-Object {{
-            $ind = if ($_.SideIndicator -eq '=>') {{ '[+ADDED]' }} else {{ '[-REMOVED]' }}
-            if ($_.InputObject -match '^\\[|^"') {{
-                Write-Output "  $ind $($_.InputObject)"
-            }}
-        }}
-    }} else {{
-        Write-Output "No HKCU changes detected."
-    }}
-}}
-
-# 2. Compare HKLM Run
-if ((Test-Path "{before_hklm}") -and (Test-Path "{after_hklm}")) {{
-    $bm = Get-Content "{before_hklm}" -Encoding Unicode -ErrorAction SilentlyContinue
-    $am = Get-Content "{after_hklm}" -Encoding Unicode -ErrorAction SilentlyContinue
-    $diff_m = Compare-Object $bm $am -ErrorAction SilentlyContinue | Select-Object -First 50
-    if ($diff_m) {{
-        Write-Output "`n--- HKLM Run Key Changes ($($diff_m.Count)) ---"
-        $diff_m | ForEach-Object {{
-            $ind = if ($_.SideIndicator -eq '=>') {{ '[+ADDED]' }} else {{ '[-REMOVED]' }}
-            if ($_.InputObject -match '^\\[|^"') {{
-                Write-Output "  $ind $($_.InputObject)"
-            }}
-        }}
-    }} else {{
-        Write-Output "`nNo HKLM Run changes detected."
-    }}
-}}
-
-# 3. Compare Scheduled Tasks
-if ((Test-Path "{tasks_before}") -and (Test-Path "{tasks_after}")) {{
-    $tb = Get-Content "{tasks_before}"
-    $ta = Get-Content "{tasks_after}"
-    $tdiff = Compare-Object $tb $ta -ErrorAction SilentlyContinue
-    if ($tdiff) {{
-        Write-Output "`n--- Scheduled Task Changes ---"
-        $tdiff | ForEach-Object {{ Write-Output "  $($_.SideIndicator) $($_.InputObject)" }}
-    }}
-}}
-
-# 4. Compare Services
-if ((Test-Path "{services_before}") -and (Test-Path "{services_after}")) {{
-    $sb = Get-Content "{services_before}"
-    $sa = Get-Content "{services_after}"
-    $sdiff = Compare-Object $sb $sa -ErrorAction SilentlyContinue
-    if ($sdiff) {{
-        Write-Output "`n--- Service Status Changes ---"
-        $sdiff | ForEach-Object {{ Write-Output "  $($_.SideIndicator) $($_.InputObject)" }}
-    }}
-}}
-"""
-        stdout, _, _ = await run_powershell_async(ps, timeout=90)
-        return stdout
-
-    else:
+    """Snapshot selected registry keys, task and service states, or compare saved snapshots."""
+    base = validate_output_path(workspace_dir) if workspace_dir else get_output_root()
+    base.mkdir(parents=True, exist_ok=True)
+    if action == "compare":
+        return await asyncio.to_thread(_compare_snapshots, base)
+    if action not in ("before", "after"):
         return "Invalid action. Choose 'before', 'after', or 'compare'."
+
+    paths = _snapshot_files(base, action)
+    # Literal PowerShell paths keep spaces, quotes and dollar signs in filenames inert.
+    def literal(key: str) -> str:
+        path = validate_output_path(paths[key])
+        return "'" + str(path).replace("'", "''") + "'"
+
+    script = f"""
+$ErrorActionPreference = 'Stop'
+reg.exe export HKCU {literal('HKCU')} /y | Out-Null
+if ($LASTEXITCODE -ne 0) {{ Write-Output 'HKCU export failed' }}
+reg.exe export HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run {literal('HKLM Run')} /y | Out-Null
+if ($LASTEXITCODE -ne 0) {{ Write-Output 'HKLM Run export failed' }}
+reg.exe export HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce {literal('HKLM RunOnce')} /y | Out-Null
+if ($LASTEXITCODE -ne 0) {{ Write-Output 'HKLM RunOnce export failed' }}
+Get-ScheduledTask | Select-Object TaskPath,TaskName,State | ConvertTo-Csv -NoTypeInformation |
+    Set-Content -LiteralPath {literal('Scheduled tasks')} -Encoding UTF8
+Get-Service | Select-Object Name,Status | ConvertTo-Csv -NoTypeInformation |
+    Set-Content -LiteralPath {literal('Services')} -Encoding UTF8
+"""
+    stdout, stderr, code = await run_powershell_async(script, timeout=90)
+    missing = [name for name, path in paths.items() if not path.is_file() or not path.stat().st_size]
+    if code or stdout.strip() or stderr.strip() or missing:
+        return f"[!] Partial {action} snapshot. Check exports for {missing or list(paths)} (exit code {code})."
+    return f"Saved {action} snapshot of HKCU, HKLM Run and RunOnce, scheduled tasks and services."
 
 
 async def detect_dropped_files(
     since_seconds: int = 120,
-    target_dirs: list[str] = None
+    target_dirs: list[str] = None,
+    *, include_all: bool = False,
 ) -> str:
     """Scan common drop directories (%TEMP%, %APPDATA%, %LOCALAPPDATA%, Public, ProgramData) for newly created or modified files."""
     import hashlib
@@ -581,6 +594,11 @@ async def detect_dropped_files(
 
     discovered = []
     suspicious = []
+    unreadable = 0
+
+    def count_error(_exc):
+        nonlocal unreadable
+        unreadable += 1
 
     SKIP_DIR_NAMES = {
         "microsoft", "packages", "windowsapps", "chocolatey", "pip",
@@ -589,7 +607,7 @@ async def detect_dropped_files(
 
     for d in scan_dirs:
         base_depth = d.rstrip("\\/").count(os.sep)
-        for root, dirs, files in os.walk(d):
+        for root, dirs, files in os.walk(d, onerror=count_error):
             # Enforce max depth of 3 subdirectories
             current_depth = root.count(os.sep) - base_depth
             if current_depth >= 3:
@@ -629,11 +647,13 @@ async def detect_dropped_files(
                             suspicious.append(entry)
                         else:
                             discovered.append(entry)
-                except (OSError, PermissionError):
+                except OSError:
+                    unreadable += 1
                     continue
 
     lines = [
         "=== Dropped & Modified Files Detection ===",
+        "Host-wide time correlation only. These changes may come from unrelated processes.",
         f"Time Window: Past {since_seconds} seconds",
         f"Scanned Directories: {len(scan_dirs)}",
         f"Total New/Modified Files: {len(suspicious) + len(discovered)}",
@@ -642,22 +662,27 @@ async def detect_dropped_files(
     ]
 
     if suspicious:
-        lines.append("--- Suspicious Dropped Executables / Scripts ---")
-        for item in suspicious[:40]:
+        lines.append("--- Recent files with flagged extensions ---")
+        for item in (suspicious if include_all else suspicious[:40]):
             lines.append(f"[!] Path:   {item['path']}")
             lines.append(f"    Size:   {item['size']} bytes ({round(item['size']/1024, 2)} KB)")
             lines.append(f"    SHA256: {item['sha256']}")
             lines.append("")
 
+    if not include_all and len(suspicious) > 40:
+        lines.append(f"  ... and {len(suspicious) - 40} more files")
+
     if discovered:
         lines.append("--- Other Modified / Created Files ---")
-        for item in discovered[:30]:
+        for item in (discovered if include_all else discovered[:30]):
             lines.append(f"  [-] {item['path']} ({item['size']} bytes)")
-        if len(discovered) > 30:
+        if not include_all and len(discovered) > 30:
             lines.append(f"  ... and {len(discovered) - 30} more files")
 
     if not suspicious and not discovered:
-        lines.append("No newly created or dropped files found in monitored directories.")
+        lines.append("No changes observed in the readable subset of monitored directories.")
+    if unreadable:
+        lines.insert(0, f"[!] Partial file coverage: {unreadable} entries could not be read.")
 
     return "\n".join(lines)
 

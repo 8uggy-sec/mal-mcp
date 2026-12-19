@@ -248,13 +248,15 @@ async def run_command_async(
         stdout = _smart_decode(stdout_bytes)
         stderr = _smart_decode(stderr_bytes)
         return stdout, stderr, proc.returncode or 0
-    except asyncio.TimeoutError:
-        if proc.pid:
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        if proc.pid and proc.returncode is None:
             kill_process_tree(proc.pid)
         try:
             await asyncio.wait_for(proc.wait(), timeout=3.0)
         except Exception:
             pass
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         return "", f"Command timed out after {timeout} seconds", -1
 
 
@@ -276,11 +278,11 @@ async def run_powershell_async(
 
 def get_run_temp_dir(prefix: str = "run") -> Path:
     """Create an isolated, unique temporary directory for an analysis run under MAL_MCP_OUTPUT_ROOT."""
-    from .security import get_output_root
+    from .security import get_output_root, validate_output_path
     ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     run_id = f"{ts}_{prefix}_{uuid.uuid4().hex[:6]}"
-    run_dir = get_output_root() / "runs" / run_id
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = validate_output_path(get_output_root() / "runs" / run_id)
+    run_dir.mkdir(parents=True, exist_ok=False)
     return run_dir
 
 

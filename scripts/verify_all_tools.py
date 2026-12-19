@@ -27,6 +27,8 @@ if str(repo_root) not in sys.path:
 
 from mal_mcp.tools import system, static, dynamic, network, injection, debuggers, playbooks
 from mal_mcp.config import resolve_tool, TEMP_DIR
+from mal_mcp.reporting import result_status
+from mal_mcp.security import redact_credentials
 
 TEST_DIR = TEMP_DIR / "notepad_verification"
 TARGET_EXE = TEST_DIR / "notepad.exe"
@@ -76,12 +78,14 @@ async def run_test(category: str, name: str, coro):
     error_msg = ""
     try:
         res = await coro
-        if res is None or (isinstance(res, str) and ("Error:" in res and "expected" not in res.lower())):
-            status = "WARN"
-            error_msg = str(res)[:120]
+        state = result_status(str(res) if res is not None else "")
+        status = {"ok": "PASS", "failed": "FAIL", "skipped": "SKIP",
+                  "partial": "WARN", "unavailable": "UNAVAILABLE"}[state]
+        if state != "ok":
+            error_msg = redact_credentials(str(res))[:120]
     except Exception as e:
         status = "FAIL"
-        error_msg = str(e)
+        error_msg = redact_credentials(str(e))[:120]
 
     elapsed = time.time() - t0
     results.append({
@@ -91,7 +95,7 @@ async def run_test(category: str, name: str, coro):
         "duration": round(elapsed, 2),
         "detail": error_msg
     })
-    mark = "[PASS]" if status == "PASS" else (f"[{status}]" if status == "WARN" else "[FAIL]")
+    mark = f"[{status}]"
     print(f"  {mark:<7} {name:<35} ({elapsed:.2f}s) {error_msg}")
 
 
@@ -197,10 +201,14 @@ async def main():
     passed = sum(1 for r in results if r["status"] == "PASS")
     warn = sum(1 for r in results if r["status"] == "WARN")
     failed = sum(1 for r in results if r["status"] == "FAIL")
+    skipped = sum(r["status"] == "SKIP" for r in results)
+    unavailable = sum(r["status"] == "UNAVAILABLE" for r in results)
     total = len(results)
 
     print(f"Total Tests Executed: {total}")
     print(f"Passed:               {passed} / {total} ({(passed/total)*100:.1f}%)")
+    print(f"Skipped:              {skipped}")
+    print(f"Unavailable:          {unavailable}")
     if warn:
         print(f"Warnings:             {warn}")
     if failed:
@@ -213,7 +221,7 @@ async def main():
         print(f"{r['category']:<14} {r['name']:<32} {r['status']:<8} {r['duration']:<10.2f}")
 
     print("=" * 75)
-    return failed == 0
+    return total > 0 and passed == total
 
 
 if __name__ == "__main__":

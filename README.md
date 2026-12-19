@@ -30,7 +30,7 @@
 - `die_analyze`: Run DetectItEasy (`diec.exe`) for compiler, packer, and protector detection.
 - `floss_extract_strings`: Run Mandiant FLOSS (`floss.exe`) for obfuscated, stack, and tight string recovery.
 - `capa_analyze`: Run Mandiant CAPA (`capa.exe`) for capability detection and ATT&CK mapping.
-- `yara_scan`: Scan a file or directory with YARA rules using `yara64.exe` or `yara-python`.
+- `yara_scan`: Scan one file with yara-python using inline rules, a rule file, a rule directory or the bundled PE checks.
 - `strings_extract`: Extract printable strings using Sysinternals `strings.exe` (ASCII and Unicode).
 - `sigcheck_analyze`: Verify Authenticode digital signatures, certificate validity, publisher, and binary metadata with `sigcheck64.exe`.
 - `entropy_analysis`: Calculate per-section Shannon entropy, detect RWX (Writable + Executable) memory anomalies, and identify packer stubs.
@@ -79,8 +79,8 @@
 - `generate_ioc_report`: Compile an automated, defanged Threat Intelligence & IOC Markdown report (hashes, Authenticode, suspicious APIs, defanged candidate C2 URLs/IPs/domains with `is_global` validation, MITRE ATT&CK TTPs).
 - `autoruns_analyze`: Run Sysinternals Autoruns with non-Microsoft noise filtering (`-m`) and structured Markdown table output grouped by category.
 - `persistence_audit`: Comprehensive forensic persistence audit across Registry Run/RunOnce, Startup Folders, Winlogon overrides, IFEO debugger hijacks, AppInit_DLLs, WMI subscriptions, Scheduled Tasks, and Services.
-- `execute_with_monitoring`: Run binary under Procmon capture with isolated per-run artifact workspaces (`C:\temp\mal_mcp\runs\<id>`), fail-closed prechecks, process tree tracking, and guaranteed `try ... finally` tree cleanup.
-- `behavioral_full`: Full dynamic execution pipeline: System baseline -> ProcMon capture -> Process tree tracking -> Mid-flight Hollows Hunter memory injection scan -> Guaranteed `finally` process tree kill -> Filtered ProcMon summary -> Dropped files detection -> Registry diff -> Snapshot advisory.
+- `execute_with_monitoring`: Run binary under Procmon capture with isolated per-run artifact workspaces (`C:\temp\mal_mcp\runs\<id>`), fail-closed prechecks, process tree tracking, and a process cleanup status.
+- `behavioral_full`: Full dynamic execution pipeline: System baseline -> ProcMon capture -> Process tree tracking -> Mid-flight Hollows Hunter memory injection scan -> Process cleanup and verification -> Filtered ProcMon summary -> Dropped files detection -> Registry diff -> Snapshot advisory.
 
 ---
 
@@ -161,6 +161,32 @@ Add to your `claude_desktop_config.json`:
 *(Or set `"command": "mal-mcp"` without args if installed via `pip install -e .`)*
 
 ---
+
+## Reading an analysis report
+
+`triage_full`, `execute_with_monitoring`, and `behavioral_full` write `report.json` and `report.txt` in a unique `runs/<id>` directory under `MAL_MCP_OUTPUT_ROOT`. The MCP response lists saved paths and a preview of each stage. Each JSON stage has a name, scope, status and redacted output. Check the stage list and cleanup fields before interpreting results.
+
+| Status | Meaning |
+| --- | --- |
+| `ok` | The check returned usable output. This makes no claim about file safety. |
+| `partial` | An observation was incomplete or a required part of the report was unavailable. |
+| `failed` | The operation failed, timed out or was refused. |
+| `skipped` | The operation did not run. |
+| `unavailable` | A required tool or dependency was missing. |
+
+The saved reports contain the stage text before preview limits. Individual tools can still limit what they collect. A standalone tool that uses the evidence wrapper saves oversized redacted text in `evidence/<id>.txt` and includes the path only after writing succeeds. Redaction covers common credential patterns and can miss sensitive data. Restrict access to the output directory and review all artifacts before sharing them. Raw captures, registry exports and dumps can contain personal or sensitive data.
+
+### YARA configuration
+
+For curated coverage, set `MAL_MCP_YARA_RULES` to a trusted local rule file or directory in the MCP server's environment. Directory scans load `.yar` and `.yara` files recursively. An explicit `yara_scan` rule or path takes priority. A missing, empty or invalid configured ruleset fails the stage.
+
+Without a configured ruleset, the server checks the two FLARE-VM rules directories and then uses two bundled checks for writable executable sections and entry points outside PE sections. The report identifies the selected source. These structural checks do not identify malware families. A zero-match result does not establish safety.
+
+### Interpreting behavioral evidence
+
+The monitored playbooks keep ProcMon active through process cleanup. The summary reads the entire CSV and separates the observed target and descendant PIDs from other activity. Short-lived children can escape polling, and Windows can reuse PIDs. Check the original PML and CSV for context. TCP and UDP counts describe operations, without packet contents.
+
+Host memory scans, recent file changes and snapshot differences include background activity. The snapshot comparison covers HKCU, HKLM Run and RunOnce, scheduled tasks and service status. Incomplete sources are marked. A host-wide change alone does not identify the process responsible. Review cleanup results and revert the disposable VM snapshot after a live run.
 
 ## Security Controls & Environment Variables
 
@@ -272,7 +298,7 @@ Once `mal-mcp` is connected to your AI assistant (Claude Desktop, Antigravity, C
 ### 1. Zero-Execution Static Triage
 > *"Run full static triage on `C:\Samples\malware.exe`. Give me the hashes, compiler, section entropy, and MITRE ATT&CK capabilities."*
 - **Invokes**: `triage_full`
-- **Output**: Aggregates DIE, PE headers, checksec mitigations, CAPA capabilities, FLOSS deobfuscated strings, and YARA signatures into a unified markdown report.
+- **Output**: Returns a preview and saves JSON and text reports with all eight stage outcomes.
 
 ### 2. Defanged Threat Intel & IOC Extraction
 > *"Generate an automated, defanged Threat Intelligence Markdown report for `C:\Samples\dropper.exe`."*
@@ -313,7 +339,7 @@ It exercises the 7 tool categories using `notepad.exe` and synthetic test artifa
 ```powershell
 python scripts/verify_all_tools.py
 ```
-*The script defines 46 verification call sites across static analysis, ProcMon, packet capture, memory scanning, debuggers, and composite playbooks. Some checks depend on installed tools and may be skipped. Results depend on the host environment.*
+*The script defines 46 verification call sites across static analysis, ProcMon, packet capture, memory scanning, debuggers, and composite playbooks. The script reports skipped, unavailable, partial and failed checks separately and exits successfully only when all recorded checks pass.*
 
 ---
 

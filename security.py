@@ -8,6 +8,9 @@ Implements defense-in-depth boundaries:
 5. API identifier syntax verification
 """
 
+from contextlib import contextmanager
+from contextvars import ContextVar
+from uuid import uuid4
 import functools
 import hashlib
 import ipaddress
@@ -210,6 +213,19 @@ def redact_credentials(text: str) -> str:
     return redacted
 
 
+_reporting = ContextVar("reporting", default=False)
+
+
+@contextmanager
+def collect_full_output():
+    """Let a playbook save complete redacted results before limiting the MCP preview."""
+    token = _reporting.set(True)
+    try:
+        yield
+    finally:
+        _reporting.reset(token)
+
+
 def wrap_untrusted_data(text: str, max_chars: int = 8000, label: str = "SAMPLE DATA") -> str:
     """Wrap untrusted output with boundary markers, metadata hash, and credential redaction."""
     if text is None:
@@ -217,13 +233,20 @@ def wrap_untrusted_data(text: str, max_chars: int = 8000, label: str = "SAMPLE D
 
     raw_bytes = text.encode("utf-8", errors="replace")
     sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    total_len = len(text)
-
     redacted = redact_credentials(text)
-    truncated = False
-    if len(redacted) > max_chars:
-        redacted = redacted[:max_chars] + f"\n... [Truncated {len(redacted) - max_chars} characters. Full content preserved on disk] ..."
-        truncated = True
+    truncated = not _reporting.get() and len(redacted) > max_chars
+    if truncated:
+        # Standalone calls have no report writer. Never persist the unredacted text.
+        try:
+            dest = validate_output_path(get_output_root() / "evidence" / f"{uuid4().hex}.txt")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with dest.open("x", encoding="utf-8", newline="") as stream:
+                stream.write(redacted)
+            location = f"Full redacted output: {dest}"
+        except (OSError, ValueError, RuntimeError) as exc:
+            location = f"Full output could not be saved ({type(exc).__name__})"
+        omitted = len(redacted) - max_chars
+        redacted = redacted[:max_chars] + f"\n... [Truncated {omitted} characters. {location}] ..."
 
     return (
         f"=== BEGIN UNTRUSTED DATA ({label}) ===\n"

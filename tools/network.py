@@ -300,4 +300,4 @@ async def pcap_analyze(pcap_path: str = r"C:\temp\mal_mcp\capture.pcap") -> str:
             report.append(f"  - {defanged_ep}")
 
     report.append("=" * 65)
-    return wrap_untrusted_data(safe_truncate("\n".join(report)), label="PCAP ANALYSIS REPORT")
+    return wrap_untrusted_data("\n".join(report), label="PCAP ANALYSIS REPORT")

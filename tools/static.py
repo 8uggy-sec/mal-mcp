@@ -6,8 +6,17 @@ import pefile
 from pathlib import Path
 from typing import Optional
 from ..config import resolve_tool
-from ..helpers import run_command_async, safe_truncate
+from ..helpers import run_command_async
 from ..security import require_sample_file, validate_output_path, wrap_untrusted_data
+
+
+def _cli_result(label: str, text: str, code: int, stdout: str) -> str:
+    result = wrap_untrusted_data(text, label=label)
+    if code != 0:
+        return f"[-] {label} failed (exit code {code})\n{result}"
+    if not stdout.strip():
+        return f"[-] {label} returned no output\n{result}"
+    return result
 
 
 async def die_analyze(file_path: str) -> str:
@@ -24,11 +33,9 @@ async def die_analyze(file_path: str) -> str:
     cmd = [diec_path, "-d", resolved_path]
     stdout, stderr, code = await run_command_async(cmd, timeout=120)
     res = f"=== DetectItEasy Analysis ===\nFile: {resolved_path}\n\n{stdout}"
-    if code != 0 and not stdout.strip():
-        res += f"\n[!] Error: DIE exited with non-zero status (Exit Code: {code})"
     if stderr:
         res += f"\n--- Warnings ---\n{stderr}"
-    return wrap_untrusted_data(safe_truncate(res), label="DETECTITEASY ANALYSIS")
+    return _cli_result("DETECTITEASY ANALYSIS", res, code, stdout)
 
 
 async def floss_extract_strings(file_path: str, min_length: int = 4, emulate_decoded: bool = False) -> str:
@@ -50,11 +57,9 @@ async def floss_extract_strings(file_path: str, min_length: int = 4, emulate_dec
     timeout = 300 if emulate_decoded else 60
     stdout, stderr, code = await run_command_async(cmd, timeout=timeout)
     res = f"=== FLOSS String Extraction ===\nFile: {resolved_path}\nMin Length: {min_length}\n\n{stdout}"
-    if code != 0 and not stdout.strip():
-        res += f"\n[!] Error: FLOSS exited with non-zero status (Exit Code: {code})"
     if stderr:
         res += f"\n--- Warnings ---\n{stderr}"
-    return wrap_untrusted_data(safe_truncate(res), label="FLOSS EXTRACTION")
+    return _cli_result("FLOSS EXTRACTION", res, code, stdout)
 
 
 async def capa_analyze(file_path: str, verbose: bool = False) -> str:
@@ -75,61 +80,80 @@ async def capa_analyze(file_path: str, verbose: bool = False) -> str:
 
     stdout, stderr, code = await run_command_async(cmd, timeout=300)
     res = f"=== CAPA Capability Analysis ===\nFile: {resolved_path}\n\n{stdout}"
-    if code != 0 and not stdout.strip():
-        res += f"\n[!] Error: CAPA exited with non-zero status (Exit Code: {code})"
     if stderr:
         res += f"\n--- Warnings ---\n{stderr}"
-    return wrap_untrusted_data(safe_truncate(res), label="CAPA ANALYSIS")
+    return _cli_result("CAPA ANALYSIS", res, code, stdout)
+
+
+# Small, self-contained fallback for structural triage. These are observations,
+# not malware signatures. A configured ruleset must never silently fall back.
+_BASELINE_RULES = """
+import "pe"
+rule PE_Writable_Executable_Section {
+    condition:
+        pe.is_pe and for any section in pe.sections : (
+            section.characteristics & pe.SECTION_MEM_WRITE != 0 and
+            section.characteristics & pe.SECTION_MEM_EXECUTE != 0
+        )
+}
+rule PE_Entry_Point_Outside_Sections {
+    condition:
+        pe.is_pe and pe.entry_point_raw > 0 and not defined pe.section_index(pe.entry_point_raw)
+}
+"""
+
+_DEFAULT_RULE_DIRS = (
+    Path(r"C:\Tools\yara\rules"),
+    Path(r"C:\ProgramData\chocolatey\lib\yara\rules"),
+)
+
+
+def _load_yara_rules(yara, rules_path, rule_string):
+    if rule_string is not None:
+        if not rule_string.strip() or rules_path is not None:
+            raise ValueError("Supply one nonempty inline rule or a rules path")
+        return yara.compile(source=rule_string, includes=False), "inline rule"
+
+    configured = rules_path if rules_path is not None else os.getenv("MAL_MCP_YARA_RULES")
+    paths = [Path(configured)] if configured else _DEFAULT_RULE_DIRS
+    if configured is not None and not configured.strip():
+        raise ValueError("Empty rules path")
+    for path in paths:
+        if path.is_file():
+            return yara.compile(filepath=str(path)), f"file {path}"
+        if path.is_dir():
+            files = sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in {".yar", ".yara"})
+            if files:
+                # Separate namespaces keep identically named files in different folders.
+                namespaces = {f"file_{i}": str(p) for i, p in enumerate(files)}
+                return yara.compile(filepaths=namespaces), f"directory {path} ({len(files)} files)"
+        if configured is not None:
+            raise ValueError(f"Missing or empty YARA rules path: {path}")
+    return yara.compile(source=_BASELINE_RULES, includes=False), (
+        "bundled PE baseline (2 structural checks only, no malware family signatures)"
+    )
 
 
 async def yara_scan(file_path: str, rules_path: Optional[str] = None, rule_string: Optional[str] = None) -> str:
-    """Scan a target file with YARA rules by specifying a rules file or inline rule string."""
+    """Use explicit rules, configured rules, installed rules or the bundled PE baseline."""
     try:
         resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
-    import yara
+    try:
+        import yara
+    except ImportError:
+        return "[-] Tool Unavailable: yara-python is not installed."
 
     try:
-        if rule_string:
-            rules = yara.compile(source=rule_string)
-            label = "inline rule"
-        elif rules_path and os.path.exists(rules_path):
-            if os.path.isdir(rules_path):
-                rule_files = {}
-                for root, _, files in os.walk(rules_path):
-                    for f in files:
-                        if f.endswith((".yar", ".yara")):
-                            rule_files[f] = os.path.join(root, f)
-                if not rule_files:
-                    return f"No .yar or .yara files found in {rules_path}"
-                rules = yara.compile(filepaths=rule_files)
-                label = f"directory {rules_path}"
-            else:
-                rules = yara.compile(filepath=rules_path)
-                label = f"file {rules_path}"
-        else:
-            # Check default Flare-VM yara rules directory
-            candidates = [
-                r"C:\Tools\yara\rules",
-                r"C:\ProgramData\chocolatey\lib\yara\rules",
-            ]
-            found = False
-            for c in candidates:
-                if os.path.isdir(c):
-                    rules = yara.compile(filepaths={f: os.path.join(c, f) for f in os.listdir(c) if f.endswith((".yar", ".yara"))})
-                    label = f"default rules {c}"
-                    found = True
-                    break
-            if not found:
-                return "No YARA rules specified, and default rules directory not found. Please provide 'rules_path' or 'rule_string'."
-
-        matches = rules.match(resolved_path)
+        rules, label = _load_yara_rules(yara, rules_path, rule_string)
+        matches = rules.match(resolved_path, timeout=60)
         lines = [
             f"=== YARA Scan Results ===",
             f"Target: {resolved_path}",
             f"Rules Source: {label}",
+            "A match is a lead for review. Zero matches do not establish safety.",
             f"Total Matches: {len(matches)}\n"
         ]
         for m in matches:
@@ -155,7 +179,7 @@ async def yara_scan(file_path: str, rules_path: Optional[str] = None, rule_strin
                     lines.append(f"          - 0x{offset:X}: {ident} = {data_preview!r}")
             lines.append("")
 
-        return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="YARA SCAN")
+        return wrap_untrusted_data("\n".join(lines), label="YARA SCAN")
     except Exception as e:
         return f"YARA scan error: {e}"
 
@@ -186,7 +210,7 @@ async def strings_extract(file_path: str, min_length: int = 6, encoding: str = "
         f"Total Strings Extracted: {len(lines)}\n\n"
         f"{stdout}"
     )
-    return wrap_untrusted_data(safe_truncate(res), label="STRINGS EXTRACTION")
+    return _cli_result("STRINGS EXTRACTION", res + "\n" + stderr, code, stdout)
 
 
 SUSPICIOUS_APIS = {
@@ -343,7 +367,7 @@ async def entropy_analysis(file_path: str) -> str:
         else:
             lines.append("\nNo RWX or anomalous section characteristics detected.")
 
-        return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="ENTROPY ANALYSIS")
+        return wrap_untrusted_data("\n".join(lines), label="ENTROPY ANALYSIS")
     finally:
         if pe:
             try:
@@ -466,7 +490,7 @@ async def pe_info(file_path: str) -> str:
         else:
             lines.append("  No imports found (statically linked or packed).")
 
-        return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="PE INFO")
+        return wrap_untrusted_data("\n".join(lines), label="PE INFO")
     finally:
         if pe:
             try:
@@ -502,7 +526,7 @@ async def sigcheck_analyze(file_path: str) -> str:
         lines.append("  No signature or metadata extracted.")
     if stderr:
         lines.append(f"\nWarnings/Errors:\n{stderr}")
-    return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="SIGCHECK ANALYSIS")
+    return _cli_result("SIGCHECK ANALYSIS", "\n".join(lines), code, stdout)
 
 
 async def dnspy_decompile(assembly_path: str, output_dir: str = r"C:\temp\mal_mcp\decompiled") -> str:
@@ -544,4 +568,4 @@ async def dnspy_decompile(assembly_path: str, output_dir: str = r"C:\temp\mal_mc
     if stderr:
         lines.append(f"\nWarnings/Errors:\n{stderr}")
 
-    return wrap_untrusted_data(safe_truncate("\n".join(lines)), label="DNSPY DECOMPILE")
+    return wrap_untrusted_data("\n".join(lines), label="DNSPY DECOMPILE")
