@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mal-mcp"
-version = "1.0.1"
+version = "1.0.2"
 description = "Native Model Context Protocol (MCP) server for Windows Flare-VM reverse engineering tools"
 readme = "README.md"
 license = "MIT"

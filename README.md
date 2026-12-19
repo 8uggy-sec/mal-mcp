@@ -103,6 +103,10 @@ mal-mcp --check
 python server.py --check
 ```
 
+### Prompts and resources
+
+In an MCP client, select the `review_evidence` prompt after providing a redacted report. It asks the model to check claims against the supplied evidence and flag gaps without running tools. Open the read-only `mal-mcp://docs/safety` resource for isolation and evidence-handling guidance. It describes defaults and does not read your machine's settings.
+
 ### Running the Server
 
 Since `mal-mcp` is an MCP server communicating via JSON-RPC over `stdio`, it is invoked by an **MCP Client** or tested interactively in a web browser using the **MCP Inspector**:

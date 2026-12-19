@@ -27,14 +27,18 @@ from mal_mcp.helpers import create_job_object, close_job_object
 
 class TestMalMcp(unittest.IsolatedAsyncioTestCase):
 
-    def test_version_consistency(self):
-        """Ensure __version__ matches pyproject.toml and is 1.0.1."""
-        self.assertEqual(mal_mcp.__version__, "1.0.1")
+    def setUp(self):
+        # Several tests override feature flags and temporary output paths.
+        env_patch = patch.dict(os.environ)
+        env_patch.start()
+        self.addCleanup(env_patch.stop)
 
+    def test_version_consistency(self):
+        """Ensure the package and project metadata agree."""
         pyproject_path = os.path.join(pkg_root, "pyproject.toml")
         with open(pyproject_path, "r", encoding="utf-8") as f:
             pyproject_text = f.read()
-        self.assertIn('version = "1.0.1"', pyproject_text)
+        self.assertIn(f'version = "{mal_mcp.__version__}"', pyproject_text)
 
     def test_is_public_ioc_ip(self):
         """Verify private, loopback, link-local, and broadcast IPs are filtered out."""
@@ -300,7 +304,8 @@ class TestMalMcp(unittest.IsolatedAsyncioTestCase):
                      patch("mal_mcp.tools.dynamic._analyze_procmon_csv", return_value="summary"):
                     res = await dynamic.procmon_stop(csv_path=os.path.join(out_dir, "out.csv"))
                 self.assertEqual(res, "summary")
-                self.assertEqual(fake_export.await_args.args[1], custom_pml)
+                # Windows runners can use an 8.3 alias for the temp directory.
+                self.assertTrue(os.path.samefile(fake_export.await_args.args[1], custom_pml))
                 self.assertGreaterEqual(fake_terminate.await_args.kwargs["wait_timeout"], 15.0)
             finally:
                 dynamic._PROCMON_SESSION.clear()

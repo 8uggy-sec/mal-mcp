@@ -6,10 +6,15 @@ Changes below are based on commits reachable from the current `main` branch. Ent
 
 ### Added
 
+- Added the `review_evidence` prompt and the read-only `mal-mcp://docs/safety` resource.
+- Added a stdio discovery test for server metadata, registered tools, prompts, and resources.
 - CI tests mock external analysis-tool runners so the unit suite can run in GitHub Actions without those tools installed.
 
 ### Changed
 
+- The MCP handshake reports the application version instead of the Python SDK version.
+- Removed the two FakeNet tools, updated ProcMon session handling, and allowed static checks of output artifacts.
+- The Windows ProcMon regression test now checks file identity across short and long path names.
 - Standardized unavailable-tool errors and wrapped untrusted tool output.
 - Synchronized `requirements.txt` with the runtime dependencies declared in `pyproject.toml`.
 - Revised the README introduction, added marketplace and project badges, and clarified verification-script and setup guidance.
