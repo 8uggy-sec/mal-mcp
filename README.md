@@ -12,7 +12,7 @@
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)](https://github.com/mandiant/flare-vm)
 [![Model Context Protocol](https://img.shields.io/badge/MCP-stdio-555555)](https://modelcontextprotocol.io/)
 
-`mal-mcp` connects Model Context Protocol (MCP) clients to 52 malware analysis tools in a Windows FLARE-VM. Analysts can triage files, monitor sample behavior, scan memory for signs of injection, and use debuggers and analysis playbooks. All tools run locally without a Kali host, WinRM configuration, or SMB shares.
+`mal-mcp` connects Model Context Protocol (MCP) clients to 50 malware analysis tools in a Windows FLARE-VM. Analysts can triage files, monitor sample behavior, scan memory for signs of injection, and use debuggers and analysis playbooks. All tools run locally without a Kali host, WinRM configuration, or SMB shares.
 
 ---
 
@@ -45,11 +45,9 @@
 - `detect_dropped_files`: Scan `%TEMP%`, `%APPDATA%`, `%LOCALAPPDATA%`, `Public`, and `ProgramData` for newly created or modified files, highlighting executables, scripts, and SHA256 hashes.
 - `regshot_snapshot`: Registry and autostart snapshot (`before`, `after`, `compare`) showing registry keys, services, and tasks created or modified.
 
-### 4. Network Monitoring & Simulation
+### 4. Network Monitoring & Capture
 - `network_connections_list`: Instant (0.1s) point-in-time snapshot of all active listening ports and established sockets with process names, PIDs, and remote IPs.
 - `monitor_network`: Real-time monitoring of newly established TCP connections and DNS cache entries during malware execution.
-- `fakenet_start`: Start FakeNet-NG (`fakenet.exe`) safely to divert network activity without dropping local MCP services.
-- `fakenet_stop`: Stop FakeNet-NG and harvest captured HTTP/DNS requests, defanged IOCs, and raw HTTP POST payloads.
 - `wireshark_capture`: Start and stop packet capture using `tshark.exe`.
 - `pcap_analyze`: Offline deep packet inspection of `.pcap`/`.pcapng` captures using `tshark.exe` (DNS queries, HTTP requests/URIs, TLS SNI domains, defanged IOCs).
 
@@ -82,7 +80,7 @@
 - `autoruns_analyze`: Run Sysinternals Autoruns with non-Microsoft noise filtering (`-m`) and structured Markdown table output grouped by category.
 - `persistence_audit`: Comprehensive forensic persistence audit across Registry Run/RunOnce, Startup Folders, Winlogon overrides, IFEO debugger hijacks, AppInit_DLLs, WMI subscriptions, Scheduled Tasks, and Services.
 - `execute_with_monitoring`: Run binary under Procmon capture with isolated per-run artifact workspaces (`C:\temp\mal_mcp\runs\<id>`), fail-closed prechecks, process tree tracking, and guaranteed `try ... finally` tree cleanup.
-- `behavioral_full`: Full dynamic execution pipeline: System baseline -> ProcMon capture -> FakeNet-NG simulation with readiness polling -> Process tree tracking -> Mid-flight Hollows Hunter memory injection scan -> Guaranteed `finally` process tree kill -> FakeNet log harvest & DNS restoration -> Filtered ProcMon summary -> Dropped files detection -> Registry diff -> Snapshot advisory.
+- `behavioral_full`: Full dynamic execution pipeline: System baseline -> ProcMon capture -> Process tree tracking -> Mid-flight Hollows Hunter memory injection scan -> Guaranteed `finally` process tree kill -> Filtered ProcMon summary -> Dropped files detection -> Registry diff -> Snapshot advisory.
 
 ---
 
@@ -147,7 +145,7 @@ Add to your `claude_desktop_config.json`:
 
 | Environment Variable | Default | Permitted Tools | Purpose |
 | :--- | :--- | :--- | :--- |
-| `MAL_MCP_ENABLE_DYNAMIC` | `0` (Disabled) | `behavioral_full`, `execute_with_monitoring`, `procmon_start`, `procmon_stop`, `procmon_export_csv`, `fakenet_start`, `fakenet_stop`, `x64dbg_load`, `x64dbg_attach`, `x64dbg_run_script`, `blobrunner_prepare` | Unlocks live malware process detonation, kernel ProcMon tracing, FakeNet network simulation, and debugger attachment. |
+| `MAL_MCP_ENABLE_DYNAMIC` | `0` (Disabled) | `behavioral_full`, `execute_with_monitoring`, `procmon_start`, `procmon_stop`, `procmon_export_csv`, `x64dbg_load`, `x64dbg_attach`, `x64dbg_run_script`, `blobrunner_prepare` | Unlocks live malware process detonation, kernel ProcMon tracing, and debugger attachment. |
 | `MAL_MCP_ENABLE_SHELL` | `0` (Disabled) | `execute_powershell`, `execute_cmd` | Unlocks raw PowerShell and CMD execution. |
 | `MAL_MCP_SAMPLE_ROOT` | `C:\Samples` | All static, unpacking, and dynamic tools | Restricts analysis targets to this directory to prevent reading or executing unauthorized host files. |
 | `MAL_MCP_OUTPUT_ROOT` | `C:\temp\mal_mcp` | All tools generating outputs or dumps | Confines all logs, PCAPs, memory dumps, and reports to this directory to prevent path traversal outside the analysis workspace. |
@@ -262,9 +260,9 @@ Once `mal-mcp` is connected to your AI assistant (Claude Desktop, Antigravity, C
 - **Output**: Detects and unpacks UPX stubs, deobfuscates .NET assemblies (ConfuserEx, .NET Reactor, SmartAssembly via `de4dot`), or carves appended PE overlays, running deep static triage on the extracted binary with before/after size diffs.
 
 ### 4. Dynamic Behavioral Analysis (Isolated FLARE-VM Only)
-> *"I explicitly authorize live analysis of this authorized sample in my isolated, disposable FLARE-VM snapshot. Run `behavioral_full` for 30 seconds with network simulation and process tracking."*
+> *"I explicitly authorize live analysis of this authorized sample in my isolated, disposable FLARE-VM snapshot. Run `behavioral_full` for 30 seconds with process tracking and registry monitoring."*
 - **Invokes**: `behavioral_full`
-- **Output**: Establishes registry baseline, starts ProcMon kernel tracing and FakeNet-NG network redirection, executes the sample under Win32 Job Object containment, monitors process tree creation, runs a mid-flight Hollows Hunter memory injection scan, attempts process cleanup and DNS restoration, detects dropped files, and outputs a registry diff. This playbook may change system and network state; use only in an isolated, disposable FLARE-VM snapshot after an explicit analyst request.
+- **Output**: Establishes registry baseline, starts ProcMon kernel tracing, executes the sample under Win32 Job Object containment, monitors process tree creation, runs a mid-flight Hollows Hunter memory injection scan, attempts process cleanup, detects dropped files, and outputs a registry diff. This playbook may change system state and generate network activity; use only in an isolated, disposable FLARE-VM snapshot after an explicit analyst request.
 
 ### 5. Memory Injection & Process Hollowing Scan
 > *"Scan all running processes across the system with Hollows Hunter and PE-sieve to see if any process is hollowed or injected."*
@@ -277,20 +275,20 @@ Once `mal-mcp` is connected to your AI assistant (Claude Desktop, Antigravity, C
 - **Output**: Audits Registry Run/RunOnce keys, Startup folders, Winlogon overrides, IFEO debugger hijacks, AppInit_DLLs, WMI event subscriptions, Scheduled Tasks, and non-standard Windows services.
 
 ### 7. Interactive GUI Testing (Without an LLM)
-To inspect the 52 registered tools through the MCP Inspector:
+To inspect the 50 registered tools through the MCP Inspector:
 ```powershell
 npx @modelcontextprotocol/inspector python server.py
 ```
 Keep dynamic analysis and shell access disabled unless the analyst explicitly requests the corresponding capability. Never use the Inspector to execute malware outside an isolated, disposable FLARE-VM snapshot.
 
 ### 8. Automated End-to-End Verification Suite
-The verification script performs live system operations, including Process Monitor tracing, FakeNet network simulation, packet capture, and launching Notepad. Run it only in a disposable Flare-VM snapshot with the required tools installed.
+The verification script performs live system operations, including Process Monitor tracing, packet capture, and launching Notepad. Run it only in a disposable Flare-VM snapshot with the required tools installed.
 
 It exercises the 7 tool categories using `notepad.exe` and synthetic test artifacts:
 ```powershell
 python scripts/verify_all_tools.py
 ```
-*The script defines 48 verification call sites across static analysis, ProcMon, FakeNet, memory scanning, debuggers, and composite playbooks. Some checks depend on installed tools and may be skipped. Results depend on the host environment.*
+*The script defines 46 verification call sites across static analysis, ProcMon, packet capture, memory scanning, debuggers, and composite playbooks. Some checks depend on installed tools and may be skipped. Results depend on the host environment.*
 
 ---
 

@@ -45,15 +45,15 @@ from .static import (
     sigcheck_analyze,
     strings_extract
 )
-from .dynamic import procmon_start, procmon_stop, regshot_snapshot, detect_dropped_files
-from .network import fakenet_start, fakenet_stop, fakenet_start_structured, fakenet_stop_structured, monitor_network, is_public_ioc_ip
+from .dynamic import procmon_start, procmon_stop, procmon_running, procmon_clean_stop_verified, regshot_snapshot, detect_dropped_files
+from .network import is_public_ioc_ip
 from .injection import hollows_hunter_scan, unpack_detect_and_try, unpack_detect_and_try_structured
 
 
 async def triage_full(file_path: str) -> str:
     """Run full automated 8-stage static triage pipeline: Hashes, Signatures, PE structure, DIE, Entropy & RWX, CAPA, FLOSS, YARA."""
     try:
-        file_path = str(require_sample_file(file_path))
+        file_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -174,6 +174,7 @@ async def execute_with_monitoring(
         remaining_procs = []
         proc_summary = ""
         dropped = ""
+        procmon_started = False
         cleanup_status = {
             "target_terminated": False,
             "procmon_stopped": False,
@@ -188,6 +189,7 @@ async def execute_with_monitoring(
                     f"ProcMon Status: {procmon_start_msg}\n"
                     f"Execution ABORTED to prevent running target without forensic monitoring."
                 )
+            procmon_started = True
 
             # 2. Launch target fail-closed suspended inside Win32 Job Object
             target_proc, job_handle = launch_process_in_job(
@@ -232,14 +234,15 @@ async def execute_with_monitoring(
                     except Exception:
                         pass
 
-                # Stop ProcMon and convert PML to CSV
-                try:
-                    proc_summary = await procmon_stop(pml_path=pml, csv_path=csv, filter_process=os.path.basename(executable))
-                    pm_running = any("procmon" in (p.info['name'] or "").lower() for p in psutil.process_iter(['name']))
-                    cleanup_status["procmon_stopped"] = not pm_running
-                except Exception as e:
-                    proc_summary = f"Error stopping ProcMon: {e}"
-                    cleanup_status["procmon_stopped"] = False
+                # Stop ProcMon gracefully and convert PML to CSV
+                if procmon_started:
+                    try:
+                        proc_summary = await procmon_stop(pml_path=pml, csv_path=csv, filter_process=os.path.basename(executable))
+                    except Exception as e:
+                        proc_summary = f"Error stopping ProcMon: {e}"
+                    cleanup_status["procmon_stopped"] = procmon_clean_stop_verified()
+                else:
+                    cleanup_status["procmon_stopped"] = not procmon_running()
 
                 # Detect dropped files
                 try:
@@ -279,7 +282,7 @@ async def behavioral_full(
     arguments: Optional[Union[list[str], str]] = None,
     duration: int = 30
 ) -> str:
-    """Run full automated dynamic behavioral analysis with guaranteed fail-closed containment, process tree tracking, injection scan, FakeNet, and Registry diff."""
+    """Run full automated dynamic behavioral analysis with guaranteed fail-closed containment, process tree tracking, injection scan, ProcMon capture, and Registry diff."""
     if _DYNAMIC_LOCK.locked():
         return "[-] Refusal: Another dynamic analysis is already running. Concurrent sessions are forbidden for host stability."
 
@@ -322,19 +325,14 @@ async def behavioral_full(
         killed = []
         remaining_procs = []
         mem_scan = ""
-        fakenet_log = ""
         proc_summary = ""
         dropped_files = ""
         reg_diff = ""
         procmon_started = False
-        fakenet_started = False
 
         cleanup_status = {
             "target_terminated": False,
             "procmon_stopped": False,
-            "fakenet_stopped": False,
-            "dns_restored": False,
-            "route_restored": False,
         }
 
         try:
@@ -354,19 +352,8 @@ async def behavioral_full(
                 return "\n".join(report)
             procmon_started = True
 
-            # 3. Start FakeNet
-            report.append("--- Step 3: Start FakeNet-NG ---")
-            fn_start_res = await fakenet_start_structured()
-            report.append(fn_start_res.get("message", ""))
-            report.append("")
-            # Fail-closed check for FakeNet: abort immediately without substring guessing
-            if not fn_start_res.get("ok") or not fn_start_res.get("pid"):
-                report.append(f"[-] Containment Precheck Failed: FakeNet failed to start ({fn_start_res.get('error', 'unknown')}). Dynamic execution ABORTED to protect external network.")
-                return "\n".join(report)
-            fakenet_started = True
-
-            # 4. Launch Target fail-closed suspended inside Win32 Job Object
-            report.append("--- Step 4: Executing Target & Tracking Process Tree ---")
+            # 3. Launch Target fail-closed suspended inside Win32 Job Object
+            report.append("--- Step 3: Executing Target & Tracking Process Tree ---")
             target_proc, job_handle = launch_process_in_job(
                 [executable] + arg_list,
                 job_handle=None,
@@ -375,8 +362,8 @@ async def behavioral_full(
             target_pid = target_proc.pid
             report.append(f"Target launched with PID: {target_pid} (Win32 Job Object containment active)")
 
-            # 5. Continuous Process Tree Monitoring during execution using single absolute deadline clock
-            report.append(f"\n--- Step 5: Monitoring Execution ({duration}s) ---")
+            # 4. Continuous Process Tree Monitoring during execution using single absolute deadline clock
+            report.append(f"\n--- Step 4: Monitoring Execution ({duration}s) ---")
             scan_reserve = 8 if duration >= 20 else 2
             monitor_deadline = deadline - scan_reserve
 
@@ -398,8 +385,15 @@ async def behavioral_full(
                 report.append("No active child processes detected.")
             report.append("")
 
-            # 6. Mid-Flight In-Memory Injection Scan (BEFORE killing process, within remaining deadline budget)
-            report.append("--- Step 6: Mid-Flight Memory Injection Scan (Hollows Hunter) ---")
+            # Stop ProcMon before Hollows Hunter runs so scanner activity does not bloat the PML.
+            try:
+                proc_summary = await procmon_stop(pml_path=pml, csv_path=csv, ignore_noise=True)
+            except Exception as e:
+                proc_summary = f"Error stopping ProcMon: {e}"
+            cleanup_status["procmon_stopped"] = procmon_clean_stop_verified()
+
+            # 5. Mid-Flight In-Memory Injection Scan (BEFORE killing process, within remaining deadline budget)
+            report.append("--- Step 5: Mid-Flight Memory Injection Scan (Hollows Hunter) ---")
             rem_budget = max(5, int(deadline - time.time()))
             try:
                 mem_scan = await asyncio.wait_for(
@@ -415,9 +409,9 @@ async def behavioral_full(
 
         finally:
             async def _do_teardown():
-                nonlocal killed, remaining_procs, fakenet_log, proc_summary, dropped_files, reg_diff, cleanup_status, job_handle
-                # 7. Terminate Malware Process Tree
-                report.append("--- Step 7: Terminating Malware Process Tree ---")
+                nonlocal killed, remaining_procs, proc_summary, dropped_files, reg_diff, cleanup_status, job_handle
+                # 6. Terminate Malware Process Tree
+                report.append("--- Step 6: Terminating Malware Process Tree ---")
                 if target_pid:
                     try:
                         killed, remaining_procs = kill_process_tree(target_pid, job_handle=job_handle, close_job=False)
@@ -443,44 +437,23 @@ async def behavioral_full(
                         pass
                 report.append("")
 
-                # 8. Stop FakeNet & restore network configuration
-                if fakenet_started:
-                    report.append("--- Step 8: FakeNet-NG Network Logs & Restoration ---")
-                    try:
-                        fn_res = await fakenet_stop_structured(start_time=start_time)
-                        fakenet_log = fn_res.get("report", "")
-                        report.append(fakenet_log)
-                        cleanup_status["fakenet_stopped"] = True
-                        cleanup_status["dns_restored"] = bool(fn_res.get("dns_verified"))
-                        cleanup_status["route_restored"] = bool(fn_res.get("route_verified"))
-                    except Exception as e:
-                        report.append(f"Error stopping FakeNet: {e}")
-                        cleanup_status["fakenet_stopped"] = False
-                        cleanup_status["dns_restored"] = False
-                        cleanup_status["route_restored"] = False
-                    report.append("")
-                else:
-                    cleanup_status["fakenet_stopped"] = True
-                    cleanup_status["dns_restored"] = True
-                    cleanup_status["route_restored"] = True
-
-                # 9. Stop ProcMon with Noise Filtering
+                # 7. ProcMon Activity Results (capture is normally stopped before memory scan)
+                report.append("--- Step 7: ProcMon Activity Results ---")
                 if procmon_started:
-                    report.append("--- Step 9: ProcMon Activity Results ---")
-                    try:
-                        proc_summary = await procmon_stop(pml_path=pml, csv_path=csv, ignore_noise=True)
-                        report.append(wrap_untrusted_data(proc_summary, max_chars=4000, label="PROCMON SUMMARY"))
-                        pm_running = any("procmon" in (p.info['name'] or "").lower() for p in psutil.process_iter(['name']))
-                        cleanup_status["procmon_stopped"] = not pm_running
-                    except Exception as e:
-                        report.append(f"Error stopping ProcMon: {e}")
-                        cleanup_status["procmon_stopped"] = False
-                    report.append("")
+                    if not proc_summary or procmon_running():
+                        try:
+                            proc_summary = await procmon_stop(pml_path=pml, csv_path=csv, ignore_noise=True)
+                        except Exception as e:
+                            proc_summary = f"Error stopping ProcMon: {e}"
+                    cleanup_status["procmon_stopped"] = procmon_clean_stop_verified()
+                    report.append(wrap_untrusted_data(proc_summary, max_chars=4000, label="PROCMON SUMMARY"))
                 else:
-                    cleanup_status["procmon_stopped"] = True
+                    cleanup_status["procmon_stopped"] = not procmon_running()
+                    report.append("ProcMon was not started.")
+                report.append("")
 
-                # 10. Dropped Files Detection
-                report.append("--- Step 10: Dropped & Modified Files ---")
+                # 8. Dropped Files Detection
+                report.append("--- Step 8: Dropped & Modified Files ---")
                 try:
                     elapsed_time = int(time.time() - start_time) + 10
                     dropped_files = await detect_dropped_files(since_seconds=elapsed_time)
@@ -489,8 +462,8 @@ async def behavioral_full(
                     report.append(f"Error detecting dropped files: {e}")
                 report.append("")
 
-                # 11. Registry Diff
-                report.append("--- Step 11: Post-Execution Registry & System Diff ---")
+                # 9. Registry Diff
+                report.append("--- Step 9: Post-Execution Registry & System Diff ---")
                 try:
                     await regshot_snapshot("after", workspace_dir=str(run_dir))
                     reg_diff = await regshot_snapshot("compare", workspace_dir=str(run_dir))
@@ -509,14 +482,11 @@ async def behavioral_full(
                     pass
                 raise
 
-        # 12. Hygiene advisory with verified cleanup status
+        # 10. Hygiene advisory with verified cleanup status
         report.append("=" * 65)
         report.append("CLEANUP STATUS & VM HYGIENE REPORT:")
         report.append(f"  - Target Process Terminated: {cleanup_status['target_terminated']}")
         report.append(f"  - ProcMon Stopped:           {cleanup_status['procmon_stopped']}")
-        report.append(f"  - FakeNet Stopped:           {cleanup_status['fakenet_stopped']}")
-        report.append(f"  - DNS Configuration Restored:{cleanup_status['dns_restored']}")
-        report.append(f"  - Default Route Restored:    {cleanup_status['route_restored']}")
         if all(cleanup_status.values()):
             report.append("\nAll containment and forensic components successfully terminated and restored.")
         else:
@@ -726,7 +696,7 @@ def _defang_text(text: str) -> str:
 async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
     """Compile an automated, defanged Threat Intelligence & IOC Markdown report for a binary sample."""
     try:
-        file_path = str(require_sample_file(file_path))
+        file_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -889,7 +859,7 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
 async def unpack_and_triage(file_path: str) -> str:
     """End-to-end automated pipeline: detect packing/obfuscation, unpack payload, and run deep static triage on unpacked binary."""
     try:
-        file_path = str(require_sample_file(file_path))
+        file_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -926,6 +896,7 @@ async def unpack_and_triage(file_path: str) -> str:
 
     triage_res = await triage_full(target_for_triage)
     res_lines.append(triage_res)
+    triage_refused = triage_res.lstrip().startswith("[-]")
 
     if is_unpacked:
         orig_size = os.path.getsize(file_path)
@@ -937,7 +908,10 @@ async def unpack_and_triage(file_path: str) -> str:
         diff_pct = round(((new_size - orig_size) / max(orig_size, 1)) * 100, 1)
         res_lines.append(f"Size Change:      {diff_pct}%")
         res_lines.append(f"Unpack Engine:    {unpack_meta.get('engine', 'auto')}")
-        res_lines.append("Inner code and structures are now fully exposed for decompilation or debugging.")
+        if triage_refused:
+            res_lines.append("Stage 2 triage of the unpacked artifact was refused; see refusal details above.")
+        else:
+            res_lines.append("Inner code and structures are now fully exposed for decompilation or debugging.")
         res_lines.append("=" * 65)
 
     return safe_truncate("\n".join(res_lines), max_chars=45000)

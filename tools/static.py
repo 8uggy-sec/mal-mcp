@@ -13,7 +13,7 @@ from ..security import require_sample_file, validate_output_path, wrap_untrusted
 async def die_analyze(file_path: str) -> str:
     """Run DetectItEasy (DIE) CLI on a file for compiler, packer, and protector detection."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -34,7 +34,7 @@ async def die_analyze(file_path: str) -> str:
 async def floss_extract_strings(file_path: str, min_length: int = 4, emulate_decoded: bool = False) -> str:
     """Run Mandiant FLOSS to extract static, stack, and tight strings (set emulate_decoded=True for deep emulation)."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -60,7 +60,7 @@ async def floss_extract_strings(file_path: str, min_length: int = 4, emulate_dec
 async def capa_analyze(file_path: str, verbose: bool = False) -> str:
     """Run Mandiant CAPA for capability detection and MITRE ATT&CK mapping."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -85,7 +85,7 @@ async def capa_analyze(file_path: str, verbose: bool = False) -> str:
 async def yara_scan(file_path: str, rules_path: Optional[str] = None, rule_string: Optional[str] = None) -> str:
     """Scan a target file with YARA rules by specifying a rules file or inline rule string."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -163,7 +163,7 @@ async def yara_scan(file_path: str, rules_path: Optional[str] = None, rule_strin
 async def strings_extract(file_path: str, min_length: int = 6, encoding: str = "both") -> str:
     """Extract printable strings (ASCII/Unicode) using Sysinternals strings."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -249,7 +249,7 @@ SUSPICIOUS_APIS = {
 async def entropy_analysis(file_path: str) -> str:
     """Calculate per-section Shannon entropy, detect RWX (Writable+Executable) anomalies, and identify packed stubs."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -355,7 +355,7 @@ async def entropy_analysis(file_path: str) -> str:
 async def pe_info(file_path: str) -> str:
     """Inspect PE headers, Imphash, compile timestamp, security mitigations, exports, and categorized suspicious APIs."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -478,7 +478,7 @@ async def pe_info(file_path: str) -> str:
 async def sigcheck_analyze(file_path: str) -> str:
     """Verify Authenticode digital signature, certificate status, publisher, and binary metadata using Sysinternals sigcheck."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -508,7 +508,7 @@ async def sigcheck_analyze(file_path: str) -> str:
 async def dnspy_decompile(assembly_path: str, output_dir: str = r"C:\temp\mal_mcp\decompiled") -> str:
     """Decompile a .NET assembly into C# source code files using dnSpy.Console."""
     try:
-        resolved_asm = str(require_sample_file(assembly_path))
+        resolved_asm = str(require_sample_file(assembly_path, allow_output_root=True))
         resolved_out = str(validate_output_path(output_dir))
     except Exception as e:
         return f"[-] Security Refusal: {e}"

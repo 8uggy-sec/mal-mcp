@@ -77,10 +77,6 @@ CANDIDATE_PATHS = {
         r"C:\ProgramData\chocolatey\bin\dnSpy.exe",
         r"C:\Tools\dnSpy\dnSpy.exe",
     ],
-    "fakenet": [
-        r"C:\ProgramData\chocolatey\bin\fakenet.exe",
-        r"C:\Tools\fakenet\fakenet3.5\fakenet.exe",
-    ],
     "x64dbg": [
         r"C:\ProgramData\chocolatey\bin\x64dbg.exe",
         r"C:\Tools\x64dbg\release\x64\x64dbg.exe",

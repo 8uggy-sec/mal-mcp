@@ -8,11 +8,10 @@ Verifies:
 5. Rejection of dangerous path patterns (UNC, device paths, ADS, NUL bytes)
 6. Command interpreter blocklist for dynamic analysis
 7. Win32 Job Object fail-closed suspended launch and termination
-8. FakeNet recovery state schema & IP validation
-9. Output path confinement to MAL_MCP_OUTPUT_ROOT
-10. Credential redaction and untrusted data wrapping
-11. API identifier strict validation
-12. Concurrency locking on dynamic analysis playbooks
+8. Output path confinement to MAL_MCP_OUTPUT_ROOT
+9. Credential redaction and untrusted data wrapping
+10. API identifier strict validation
+11. Concurrency locking on dynamic analysis playbooks
 """
 
 import asyncio
@@ -49,7 +48,7 @@ from mal_mcp.helpers import (
     launch_process_in_job,
     kill_process_tree,
 )
-from mal_mcp.tools.network import validate_fakenet_recovery_state, pcap_analyze, fakenet_start_structured
+from mal_mcp.tools.network import pcap_analyze
 from mal_mcp.tools.dynamic import procmon_export_csv
 from mal_mcp.tools.static import (
     die_analyze, capa_analyze, pe_info, sigcheck_analyze,
@@ -61,7 +60,13 @@ from mal_mcp.tools.injection import (
     injection_scan_all, de4dot_deobfuscate, extract_pe_overlay, upx_unpack
 )
 from unittest.mock import patch, AsyncMock
-from mal_mcp.tools.playbooks import _DYNAMIC_LOCK, execute_with_monitoring, behavioral_full
+from mal_mcp.tools.playbooks import (
+    _DYNAMIC_LOCK,
+    execute_with_monitoring,
+    behavioral_full,
+    unpack_and_triage,
+)
+from mal_mcp.tools.system import get_file_hash
 
 
 class TestSecurityHardening(unittest.IsolatedAsyncioTestCase):
@@ -82,7 +87,8 @@ class TestSecurityHardening(unittest.IsolatedAsyncioTestCase):
         self.assertIn("check_flarevm_status", tool_names)
         self.assertIn("execute_with_monitoring", tool_names)
         self.assertIn("behavioral_full", tool_names)
-        self.assertIn("fakenet_start", tool_names)
+        self.assertNotIn("fakenet_start", tool_names)
+        self.assertNotIn("fakenet_stop", tool_names)
 
     async def test_shell_gating_disabled_by_default(self):
         """Verify execute_powershell and execute_cmd are refused when MAL_MCP_ENABLE_SHELL=0."""
@@ -105,9 +111,6 @@ class TestSecurityHardening(unittest.IsolatedAsyncioTestCase):
 
         res_pm_start = await mal_mcp.server.procmon_start()
         self.assertIn("disabled by default for security", res_pm_start)
-
-        res_fn_start = await mal_mcp.server.fakenet_start()
-        self.assertIn("disabled by default for security", res_fn_start)
 
         res_dbg = await mal_mcp.server.x64dbg_load("test.exe")
         self.assertIn("disabled by default for security", res_dbg)
@@ -204,74 +207,6 @@ class TestSecurityHardening(unittest.IsolatedAsyncioTestCase):
             if proc.poll() is None:
                 proc.kill()
 
-    def test_fakenet_recovery_state_validation(self):
-        """Verify FakeNet recovery state validation rejects tampered/malformed data."""
-        # Valid state
-        valid_state = {
-            "dns_baseline": [
-                {
-                    "interface_index": 5,
-                    "mode": "dhcp",
-                    "server_addresses": ["10.0.0.1"]
-                },
-                {
-                    "interface_index": 7,
-                    "mode": "static",
-                    "server_addresses": ["8.8.8.8", "1.1.1.1"]
-                }
-            ],
-            "route": {
-                "created": True,
-                "destination": "0.0.0.0/0",
-                "interface_index": 5,
-                "next_hop": "192.168.1.1",
-                "metric": 250
-            }
-        }
-        self.assertTrue(validate_fakenet_recovery_state(valid_state))
-
-        # Invalid: not a dict
-        self.assertFalse(validate_fakenet_recovery_state("malicious_string"))
-
-        # Invalid: malicious IP string (command injection attempt)
-        bad_ip_state = {
-            "dns_baseline": [
-                {
-                    "interface_index": 5,
-                    "mode": "static",
-                    "server_addresses": ["10.0.0.1; Invoke-Expression evil"]
-                }
-            ],
-            "route": {"created": False}
-        }
-        self.assertFalse(validate_fakenet_recovery_state(bad_ip_state))
-
-        # Invalid: negative interface index
-        bad_if_state = {
-            "dns_baseline": [
-                {
-                    "interface_index": -1,
-                    "mode": "dhcp",
-                    "server_addresses": []
-                }
-            ],
-            "route": {"created": False}
-        }
-        self.assertFalse(validate_fakenet_recovery_state(bad_if_state))
-
-        # Invalid: route created is not boolean
-        bad_route_state = {
-            "dns_baseline": [],
-            "route": {
-                "created": "true",  # string instead of bool
-                "destination": "0.0.0.0/0",
-                "interface_index": 5,
-                "next_hop": "192.168.1.1",
-                "metric": 250
-            }
-        }
-        self.assertFalse(validate_fakenet_recovery_state(bad_route_state))
-
     def test_output_path_confinement(self):
         """Verify validate_output_path restricts output files to authorized output root."""
         with tempfile.TemporaryDirectory() as out_dir:
@@ -364,6 +299,95 @@ class TestSecurityHardening(unittest.IsolatedAsyncioTestCase):
             res3 = await procmon_export_csv(good_pml, os.path.join(out_dir, "out.csv"))
             self.assertIn("PML file does not exist", res3)
 
+    async def test_static_tools_accept_output_root_artifacts(self):
+        """Verify static tools analyze server-generated output artifacts while dynamic use stays sample-root-only."""
+        with tempfile.TemporaryDirectory() as sample_dir, \
+             tempfile.TemporaryDirectory() as out_dir, \
+             tempfile.TemporaryDirectory() as evil_dir:
+            os.environ["MAL_MCP_SAMPLE_ROOT"] = sample_dir
+            os.environ["MAL_MCP_OUTPUT_ROOT"] = out_dir
+
+            artifact = Path(out_dir) / "unpacked.exe"
+            artifact.write_bytes(b"MZ\x90\x00")
+            evil_file = Path(evil_dir) / "evil.exe"
+            evil_file.write_bytes(b"MZ\x90\x00")
+
+            # Static validation explicitly permits server-generated artifacts under output root
+            self.assertEqual(
+                require_sample_file(artifact, allow_output_root=True),
+                artifact.resolve(),
+            )
+            res_hash = await get_file_hash(str(artifact))
+            self.assertIn("=== File Hashes ===", res_hash)
+
+            # Default (dynamic) validation still rejects artifacts under output root
+            with self.assertRaises(PermissionError):
+                require_sample_file(artifact)
+            with self.assertRaises(PermissionError):
+                validate_dynamic_target(artifact)
+
+            # Paths outside both roots remain rejected even for static tools
+            with self.assertRaises(PermissionError):
+                require_sample_file(evil_file, allow_output_root=True)
+
+    async def test_unpack_and_triage_stage2_analyzes_unpacked_artifact(self):
+        """Regression: Stage 2 triage must analyze unpacked artifacts written under MAL_MCP_OUTPUT_ROOT."""
+        os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+        with tempfile.TemporaryDirectory() as sample_dir, tempfile.TemporaryDirectory() as out_dir:
+            os.environ["MAL_MCP_SAMPLE_ROOT"] = sample_dir
+            os.environ["MAL_MCP_OUTPUT_ROOT"] = out_dir
+            packed = Path(sample_dir) / "packed.exe"
+            packed.write_bytes(b"MZ" + b"\x00" * 98)
+            unpacked = Path(out_dir) / "packed.unupx.exe"
+
+            async def fake_unpack(path, output_file=""):
+                unpacked.write_bytes(b"MZ" + b"\x90" * 198)
+                return {
+                    "success": True,
+                    "engine": "upx",
+                    "unpacked_file": str(unpacked),
+                    "report": "=== Multi-Engine Automated Unpacking Workflow ===",
+                }
+
+            async def fake_triage(path):
+                # Real static validation path: must accept output-root artifact
+                return await get_file_hash(path)
+
+            with patch("mal_mcp.tools.playbooks.unpack_detect_and_try_structured", side_effect=fake_unpack), \
+                 patch("mal_mcp.tools.playbooks.triage_full", side_effect=fake_triage):
+                res = await unpack_and_triage(str(packed))
+
+            self.assertIn("STAGE 2: Deep Static Triage of Unpacked Binary", res)
+            self.assertIn("=== File Hashes ===", res)
+            self.assertNotIn("Security Refusal", res)
+            self.assertIn("Inner code and structures are now fully exposed", res)
+
+    async def test_unpack_and_triage_stage3_not_misleading_on_refusal(self):
+        """Verify Stage 3 does not claim success when Stage 2 triage is refused."""
+        os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+        with tempfile.TemporaryDirectory() as sample_dir, tempfile.TemporaryDirectory() as out_dir:
+            os.environ["MAL_MCP_SAMPLE_ROOT"] = sample_dir
+            os.environ["MAL_MCP_OUTPUT_ROOT"] = out_dir
+            packed = Path(sample_dir) / "packed.exe"
+            packed.write_bytes(b"MZ" + b"\x00" * 98)
+            unpacked = Path(out_dir) / "packed.unupx.exe"
+
+            async def fake_unpack(path, output_file=""):
+                unpacked.write_bytes(b"MZ" + b"\x90" * 198)
+                return {
+                    "success": True,
+                    "engine": "upx",
+                    "unpacked_file": str(unpacked),
+                    "report": "=== Multi-Engine Automated Unpacking Workflow ===",
+                }
+
+            with patch("mal_mcp.tools.playbooks.unpack_detect_and_try_structured", side_effect=fake_unpack), \
+                 patch("mal_mcp.tools.playbooks.triage_full", new=AsyncMock(return_value="[-] Security Refusal: simulated")):
+                res = await unpack_and_triage(str(packed))
+
+            self.assertIn("Stage 2 triage of the unpacked artifact was refused", res)
+            self.assertNotIn("fully exposed", res)
+
     async def test_static_tools_sample_confinement(self):
         """Verify all static analysis tools refuse target files outside MAL_MCP_SAMPLE_ROOT."""
         with tempfile.TemporaryDirectory() as sample_dir, tempfile.TemporaryDirectory() as evil_dir:
@@ -412,40 +436,6 @@ class TestSecurityHardening(unittest.IsolatedAsyncioTestCase):
 
             res = await pcap_analyze(pcap_path=evil_pcap)
             self.assertIn("[-] Security Refusal", res)
-
-    async def test_fakenet_failure_aborts_behavioral_full(self):
-        """Verify behavioral_full aborts immediately when FakeNet fails to initialize."""
-        os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
-        with tempfile.TemporaryDirectory() as sample_dir, tempfile.TemporaryDirectory() as out_dir:
-            os.environ["MAL_MCP_SAMPLE_ROOT"] = sample_dir
-            os.environ["MAL_MCP_OUTPUT_ROOT"] = out_dir
-
-            target_exe = Path(sample_dir) / "sample.exe"
-            target_exe.write_bytes(b"MZ\x90\x00")
-
-            # Mock procmon_start to succeed and create PML
-            async def fake_procmon_start(output_path):
-                Path(output_path).write_bytes(b"PML_HEADER")
-                return "ProcMon started"
-
-            # Mock fakenet_start_structured to report driver failure
-            async def fake_fakenet_failed():
-                return {
-                    "ok": False,
-                    "pid": None,
-                    "message": "[-] Driver initialization failed",
-                    "error": "WinDivert failed to load"
-                }
-
-            with patch("mal_mcp.tools.playbooks.procmon_start", side_effect=fake_procmon_start), \
-                 patch("mal_mcp.tools.playbooks.fakenet_start_structured", side_effect=fake_fakenet_failed), \
-                 patch("mal_mcp.tools.playbooks.launch_process_in_job") as mock_launch:
-
-                res = await behavioral_full(str(target_exe), duration=5)
-                self.assertIn("Containment Precheck Failed: FakeNet failed to start", res)
-                self.assertIn("Dynamic execution ABORTED", res)
-                # Verify malware binary was NEVER launched
-                mock_launch.assert_not_called()
 
     def test_non_windows_job_object_fail_closed(self):
         """Verify launch_process_in_job raises RuntimeError on non-Windows platforms."""

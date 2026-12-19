@@ -191,7 +191,7 @@ async def procdump_process(pid: int, output_dir: str = r"C:\temp\mal_mcp\dumps",
 async def de4dot_deobfuscate(file_path: str, output_file: str = "") -> str:
     """Deobfuscate and unpack .NET assemblies (ConfuserEx, .NET Reactor, SmartAssembly, Dotfuscator, etc.) using de4dot."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -234,7 +234,7 @@ async def de4dot_deobfuscate(file_path: str, output_file: str = "") -> str:
 async def extract_pe_overlay(file_path: str, output_path: str = "") -> str:
     """Detect and carve appended PE overlay data (encrypted payloads, hidden archives, or appended configs)."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -310,7 +310,7 @@ async def extract_pe_overlay(file_path: str, output_path: str = "") -> str:
 async def upx_unpack(packed_file: str, output_file: str) -> str:
     """Decompress a UPX-packed executable into a new file."""
     try:
-        resolved_path = str(require_sample_file(packed_file))
+        resolved_path = str(require_sample_file(packed_file, allow_output_root=True))
         resolved_out = str(validate_output_path(output_file))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
@@ -337,7 +337,7 @@ async def upx_unpack(packed_file: str, output_file: str) -> str:
 async def unpack_detect_and_try_structured(file_path: str, output_file: str = "") -> dict:
     """Multi-engine unpacker returning structured metadata: {success: bool, engine: str, unpacked_file: str, report: str}."""
     try:
-        resolved_path = str(require_sample_file(file_path))
+        resolved_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return {
             "success": False,

@@ -79,7 +79,7 @@ async def execute_cmd(command: str, timeout: int = 120) -> str:
 async def get_file_hash(file_path: str) -> str:
     """Calculate MD5, SHA1, and SHA256 hashes of a file on Flare-VM."""
     try:
-        file_path = str(require_sample_file(file_path))
+        file_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -107,7 +107,7 @@ async def get_file_hash(file_path: str) -> str:
 async def read_file_hex(file_path: str, offset: int = 0, length: int = 256) -> str:
     """Read a specific byte slice of a file and display formatted hex and ASCII dump."""
     try:
-        file_path = str(require_sample_file(file_path))
+        file_path = str(require_sample_file(file_path, allow_output_root=True))
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 

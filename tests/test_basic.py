@@ -6,7 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, AsyncMock
 
 # Ensure parent directory is in sys.path
 pkg_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -21,6 +21,7 @@ from mal_mcp.tools.network import is_public_ioc_ip
 from mal_mcp.tools.playbooks import _defang_text
 from mal_mcp.tools.system import execute_powershell, execute_cmd, read_file_hex
 from mal_mcp.tools.injection import unpack_detect_and_try_structured, hollows_hunter_scan
+from mal_mcp.tools import dynamic
 from mal_mcp.helpers import create_job_object, close_job_object
 
 
@@ -172,6 +173,184 @@ class TestMalMcp(unittest.IsolatedAsyncioTestCase):
                     os.environ["MAL_MCP_OUTPUT_ROOT"] = old_root
                 else:
                     os.environ.pop("MAL_MCP_OUTPUT_ROOT", None)
+
+    def test_procmon_csv_streaming_analysis_filters_and_counts(self):
+        """Verify ProcMon CSV analysis streams BOM files, filters processes/noise, and counts operations."""
+        content = (
+            '"Time of Day","Process Name","PID","Operation","Path","Result","Detail"\n'
+            '"10:00:00","malware.exe","123","CreateFile","C:\\temp\\a","SUCCESS",""\n'
+            '"10:00:01","svchost.exe","456","RegQueryKey","HKLM\\System","SUCCESS",""\n'
+            '"10:00:02","malware.exe","123","TCP Send","1.2.3.4","SUCCESS",""\n'
+            '"10:00:03","malware.exe","123","RegSetValue","HKCU\\Run","SUCCESS",""\n'
+            '"10:00:04","malware.exe","123","Process Create","C:\\x.exe","SUCCESS",""\n'
+        ).encode("utf-8-sig")
+        with tempfile.TemporaryDirectory() as td:
+            csv_path = os.path.join(td, "procmon.csv")
+            with open(csv_path, "wb") as fh:
+                fh.write(content)
+
+            res = dynamic._analyze_procmon_csv(csv_path, "sample.pml", filter_process="malware.exe", ignore_noise=True)
+            self.assertIn("Raw Events:     5", res)
+            self.assertIn("Filtered Events:4", res)
+            self.assertIn("File Operations:     1", res)
+            self.assertIn("Registry Operations: 1", res)
+            self.assertIn("Network Operations:  1", res)
+            self.assertIn("Process Operations:  1", res)
+
+            res_noise = dynamic._analyze_procmon_csv(csv_path, "sample.pml", filter_process="", ignore_noise=True)
+            self.assertIn("Filtered Events:4 (Noise filtered: 1)", res_noise)
+
+    async def test_procmon_terminate_waits_for_graceful_exit(self):
+        """Verify ProcMon /Terminate is given time to flush/exit before any forceful kill."""
+        fake_proc = type("FakeProc", (), {"pid": 4242})()
+        calls = {"count": 0}
+
+        def fake_list():
+            calls["count"] += 1
+            # First check: running; first poll after /Terminate: still flushing; next poll: exited.
+            return [fake_proc] if calls["count"] < 3 else []
+
+        async def fake_run(cmd, timeout=0):
+            self.assertEqual(cmd[-1], "/Terminate")
+            return "", "", 0
+
+        with patch("mal_mcp.tools.dynamic._list_procmon_processes", side_effect=fake_list), \
+             patch("mal_mcp.tools.dynamic.run_command_async", side_effect=fake_run), \
+             patch("mal_mcp.tools.dynamic.asyncio.sleep", new=AsyncMock()), \
+             patch("mal_mcp.tools.dynamic.psutil.Process") as mock_proc:
+            stopped, forced, msg = await dynamic._terminate_procmon_instances("procmon64.exe", wait_timeout=5)
+            self.assertTrue(stopped)
+            self.assertFalse(forced)
+            self.assertEqual(msg, "")
+            self.assertGreaterEqual(calls["count"], 3)
+            mock_proc.assert_not_called()
+
+    async def test_procmon_export_waits_for_completion_and_replaces_stale_csv(self):
+        """Verify PML export removes stale CSV and waits for conversion process completion."""
+        with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as out_dir:
+            os.environ["MAL_MCP_OUTPUT_ROOT"] = out_dir
+            os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+            pml = os.path.join(out_dir, "capture.pml")
+            csv_path = os.path.join(out_dir, "capture.csv")
+            with open(pml, "wb") as fh:
+                fh.write(b"PMLDATA")
+            with open(csv_path, "wb") as fh:
+                fh.write(b"STALE")
+
+            async def fake_run(cmd, timeout=0):
+                self.assertIn("/OpenLog", cmd)
+                self.assertIn("/SaveAs", cmd)
+                with open(csv_path, "wb") as fh:
+                    fh.write(b'"Time of Day","Process Name","PID","Operation","Path","Result","Detail"\n')
+                return "", "", 0
+
+            with patch("mal_mcp.tools.dynamic.run_command_async", side_effect=fake_run):
+                ok, msg = await dynamic._export_procmon_csv("procmon64.exe", pml, csv_path)
+            self.assertTrue(ok)
+            self.assertIn("capture.csv", msg)
+            with open(csv_path, "rb") as fh:
+                self.assertNotIn(b"STALE", fh.read())
+
+    async def test_procmon_stop_uses_graceful_terminate_then_streams_summary(self):
+        """Verify procmon_stop waits for termination, exports via waited runner, and returns summary."""
+        with tempfile.TemporaryDirectory() as out_dir:
+            os.environ["MAL_MCP_OUTPUT_ROOT"] = out_dir
+            os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+            pml = os.path.join(out_dir, "capture.pml")
+            csv_path = os.path.join(out_dir, "capture.csv")
+            with open(pml, "wb") as fh:
+                fh.write(b"PMLDATA")
+
+            async def fake_run(cmd, timeout=0):
+                with open(csv_path, "wb") as fh:
+                    fh.write((
+                        '"Time of Day","Process Name","PID","Operation","Path","Result","Detail"\r\n'
+                        '"10:00:00","malware.exe","123","CreateFile","C:\\temp\\a","SUCCESS",""\r\n'
+                    ).encode("utf-8-sig"))
+                return "", "", 0
+
+            terminate_mock = AsyncMock(return_value=(True, False, ""))
+            with patch("mal_mcp.tools.dynamic.resolve_tool", return_value=r"C:\Tools\sysinternals\Procmon64.exe"), \
+                 patch("mal_mcp.tools.dynamic._terminate_procmon_instances", terminate_mock), \
+                 patch("mal_mcp.tools.dynamic.run_command_async", side_effect=fake_run):
+                res = await dynamic.procmon_stop(pml_path=pml, csv_path=csv_path)
+
+            self.assertIn("=== ProcMon Analysis Summary ===", res)
+            self.assertIn("Raw Events:     1", res)
+            terminate_mock.assert_awaited_once()
+            # Graceful stop timeout should be sized from PML and at least 15 seconds.
+            self.assertGreaterEqual(terminate_mock.await_args.kwargs["wait_timeout"], 15.0)
+
+    async def test_procmon_stop_uses_custom_session_pml_by_default(self):
+        """Verify procmon_stop falls back to the custom PML path from procmon_start."""
+        with tempfile.TemporaryDirectory() as out_dir:
+            os.environ["MAL_MCP_OUTPUT_ROOT"] = out_dir
+            os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+            old_session = dict(dynamic._PROCMON_SESSION)
+            custom_pml = os.path.join(out_dir, "custom.pml")
+            with open(custom_pml, "wb") as fh:
+                fh.write(b"PMLDATA")
+            dynamic._PROCMON_SESSION["pml"] = custom_pml
+            fake_terminate = AsyncMock(return_value=(True, False, ""))
+            fake_export = AsyncMock(return_value=(True, "exported"))
+            try:
+                with patch("mal_mcp.tools.dynamic.resolve_tool", return_value=r"C:\Tools\sysinternals\Procmon64.exe"), \
+                     patch("mal_mcp.tools.dynamic._terminate_procmon_instances", fake_terminate), \
+                     patch("mal_mcp.tools.dynamic._export_procmon_csv", fake_export), \
+                     patch("mal_mcp.tools.dynamic._analyze_procmon_csv", return_value="summary"):
+                    res = await dynamic.procmon_stop(csv_path=os.path.join(out_dir, "out.csv"))
+                self.assertEqual(res, "summary")
+                self.assertEqual(fake_export.await_args.args[1], custom_pml)
+                self.assertGreaterEqual(fake_terminate.await_args.kwargs["wait_timeout"], 15.0)
+            finally:
+                dynamic._PROCMON_SESSION.clear()
+                dynamic._PROCMON_SESSION.update(old_session)
+
+    async def test_procmon_clean_stop_verification_requires_graceful_export(self):
+        """Verify cleanup verification fails on forced termination or CSV export failure."""
+        with tempfile.TemporaryDirectory() as out_dir:
+            os.environ["MAL_MCP_OUTPUT_ROOT"] = out_dir
+            os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+            old_session = dict(dynamic._PROCMON_SESSION)
+            pml = os.path.join(out_dir, "capture.pml")
+            csv_path = os.path.join(out_dir, "capture.csv")
+            with open(pml, "wb") as fh:
+                fh.write(b"PMLDATA")
+            try:
+                with patch("mal_mcp.tools.dynamic.resolve_tool", return_value=r"C:\Tools\sysinternals\Procmon64.exe"), \
+                     patch("mal_mcp.tools.dynamic._terminate_procmon_instances", AsyncMock(return_value=(True, False, ""))), \
+                     patch("mal_mcp.tools.dynamic._export_procmon_csv", AsyncMock(return_value=(True, "exported"))), \
+                     patch("mal_mcp.tools.dynamic._analyze_procmon_csv", return_value="summary"), \
+                     patch("mal_mcp.tools.dynamic._list_procmon_processes", return_value=[]):
+                    res = await dynamic.procmon_stop(pml_path=pml, csv_path=csv_path)
+                    self.assertEqual(res, "summary")
+                    self.assertTrue(dynamic.procmon_clean_stop_verified())
+
+                dynamic._PROCMON_SESSION["forced_termination"] = False
+                dynamic._PROCMON_SESSION["last_stop_graceful"] = False
+                dynamic._PROCMON_SESSION["last_export_ok"] = False
+                with patch("mal_mcp.tools.dynamic.resolve_tool", return_value=r"C:\Tools\sysinternals\Procmon64.exe"), \
+                     patch("mal_mcp.tools.dynamic._terminate_procmon_instances", AsyncMock(return_value=(True, True, "[!] forced"))), \
+                     patch("mal_mcp.tools.dynamic._export_procmon_csv", AsyncMock(return_value=(True, "exported"))), \
+                     patch("mal_mcp.tools.dynamic._analyze_procmon_csv", return_value="summary"), \
+                     patch("mal_mcp.tools.dynamic._list_procmon_processes", return_value=[]):
+                    res = await dynamic.procmon_stop(pml_path=pml, csv_path=csv_path)
+                    self.assertIn("[!] forced", res)
+                    self.assertFalse(dynamic.procmon_clean_stop_verified())
+
+                dynamic._PROCMON_SESSION["forced_termination"] = False
+                dynamic._PROCMON_SESSION["last_stop_graceful"] = False
+                dynamic._PROCMON_SESSION["last_export_ok"] = False
+                with patch("mal_mcp.tools.dynamic.resolve_tool", return_value=r"C:\Tools\sysinternals\Procmon64.exe"), \
+                     patch("mal_mcp.tools.dynamic._terminate_procmon_instances", AsyncMock(return_value=(True, False, ""))), \
+                     patch("mal_mcp.tools.dynamic._export_procmon_csv", AsyncMock(return_value=(False, "export failed"))), \
+                     patch("mal_mcp.tools.dynamic._list_procmon_processes", return_value=[]):
+                    res = await dynamic.procmon_stop(pml_path=pml, csv_path=csv_path)
+                    self.assertIn("ProcMon stopped, but export failed", res)
+                    self.assertFalse(dynamic.procmon_clean_stop_verified())
+            finally:
+                dynamic._PROCMON_SESSION.clear()
+                dynamic._PROCMON_SESSION.update(old_session)
 
 
 if __name__ == "__main__":

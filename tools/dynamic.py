@@ -2,73 +2,28 @@
 
 import asyncio
 import csv
+import io
 import os
+import time
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Any, Dict
 import psutil
 from ..config import resolve_tool, TEMP_DIR
-from typing import Optional, Any, Dict
 from ..helpers import run_command_async, run_powershell_async, launch_gui_app, launch_gui_app_proc, safe_truncate
 from ..security import validate_output_path, wrap_untrusted_data, feature_enabled
 
-_PROCMON_SESSION: Dict[str, Any] = {'pid': None, 'pml': None}
+_DEFAULT_PROCMON_PML = r"C:\temp\mal_mcp\procmon.pml"
+_PROC_PROCESS_NAMES = {"procmon.exe", "procmon64.exe"}
 
-
-async def procmon_start(output_path: str = r"C:\temp\mal_mcp\procmon.pml") -> str:
-    """Start Sysinternals Process Monitor capture in background with a backing PML file."""
-    if not feature_enabled("MAL_MCP_ENABLE_DYNAMIC"):
-        return (
-            "Error: Refused. Feature 'MAL_MCP_ENABLE_DYNAMIC' is disabled by default for security.\n"
-            "To enable this capability in your Flare-VM sandbox, set environment variable MAL_MCP_ENABLE_DYNAMIC=1."
-        )
-    try:
-        output_path = str(validate_output_path(output_path))
-    except Exception as e:
-        return f"[-] Security Refusal: {e}"
-
-    try:
-        procmon_path = resolve_tool("procmon")
-    except FileNotFoundError:
-        return "[-] Tool Unavailable: Sysinternals procmon.exe was not found on Flare-VM."
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-
-    # Terminate prior tracked session if running
-    if _PROCMON_SESSION.get("pid") and psutil.pid_exists(_PROCMON_SESSION["pid"]):
-        try:
-            psutil.Process(_PROCMON_SESSION["pid"]).kill()
-        except Exception:
-            pass
-
-    if os.path.isfile(output_path):
-        try:
-            os.remove(output_path)
-        except Exception:
-            pass
-
-    args = ["/BackingFile", output_path, "/Quiet", "/Minimized", "/AcceptEula"]
-    res, pid = await launch_gui_app_proc(procmon_path, args)
-    _PROCMON_SESSION["pid"] = pid
-    _PROCMON_SESSION["pml"] = output_path
-
-    # Wait for backing file creation
-    for _ in range(10):
-        await asyncio.sleep(1)
-        if os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
-            size = os.path.getsize(output_path)
-            return (
-                f"=== ProcMon Started ===\n"
-                f"Executable:   {procmon_path}\n"
-                f"Backing PML:  {output_path} ({size} bytes allocated)\n"
-                f"Status:       Capturing all system events in background.\n"
-                f"Next:         Execute target, then call 'procmon_stop' to export summary."
-            )
-
-    return (
-        f"ProcMon launched ({res}), but backing PML was not allocated at {output_path} within 10s.\n"
-        f"[!] Note: Sysinternals ProcMon requires Administrator elevation to load PROCMON24.SYS driver.\n"
-        f"    If running in non-elevated context, launch your terminal/IDE as Administrator or accept UAC prompt."
-    )
-
+_PROCMON_SESSION: Dict[str, Any] = {
+    "pid": None,
+    "pids": [],
+    "pml": None,
+    "procmon_path": None,
+    "forced_termination": False,
+    "last_stop_graceful": False,
+    "last_export_ok": False,
+}
 
 KNOWN_SYSTEM_NOISE = {
     "SearchIndexer.exe", "SearchApp.exe", "TiWorker.exe", "TrustedInstaller.exe",
@@ -77,79 +32,130 @@ KNOWN_SYSTEM_NOISE = {
 }
 
 
-async def procmon_stop(
-    pml_path: str = r"C:\temp\mal_mcp\procmon.pml",
-    csv_path: str = r"C:\temp\mal_mcp\procmon.csv",
-    filter_process: str = "",
-    ignore_noise: bool = True
-) -> str:
-    """Stop Process Monitor, convert captured PML to CSV, and analyze event operations with optional noise filtering."""
-    if not feature_enabled("MAL_MCP_ENABLE_DYNAMIC"):
-        return (
-            "Error: Refused. Feature 'MAL_MCP_ENABLE_DYNAMIC' is disabled by default for security.\n"
-            "To enable this capability in your Flare-VM sandbox, set environment variable MAL_MCP_ENABLE_DYNAMIC=1."
-        )
-    try:
-        pml_path = str(validate_output_path(pml_path))
-        csv_path = str(validate_output_path(csv_path))
-    except Exception as e:
-        return f"[-] Security Refusal: {e}"
-
-    try:
-        procmon_path = resolve_tool("procmon")
-    except FileNotFoundError:
-        return "[-] Tool Unavailable: Sysinternals procmon.exe was not found on Flare-VM."
-    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
-
-    # Terminate capturing instance gracefully
-    await run_command_async([procmon_path, "/Terminate"], timeout=30)
-    await asyncio.sleep(2)
-
-    # Terminate specifically tracked PID
-    tracked_pid = _PROCMON_SESSION.get("pid")
-    if tracked_pid and psutil.pid_exists(tracked_pid):
+def _list_procmon_processes() -> list[psutil.Process]:
+    """Return currently running Process Monitor processes."""
+    found: list[psutil.Process] = []
+    for proc in psutil.process_iter(["pid", "name"]):
         try:
-            psutil.Process(tracked_pid).kill()
-        except Exception:
-            pass
-    _PROCMON_SESSION["pid"] = None
+            name = (proc.info.get("name") or "").lower()
+            if name in _PROC_PROCESS_NAMES:
+                found.append(proc)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return found
 
-    # Guard: Check if backing PML exists and has data before attempting conversion
-    if not os.path.isfile(pml_path) or os.path.getsize(pml_path) == 0:
-        pml_sz = os.path.getsize(pml_path) if os.path.isfile(pml_path) else 0
-        return (
-            f"[-] ProcMon capture file not found or empty ({pml_path}, size={pml_sz} bytes).\n"
-            f"[!] Note: Sysinternals ProcMon requires Administrator elevation to load PROCMON24.SYS driver.\n"
-            f"    If running in non-elevated context, launch your terminal/IDE as Administrator."
+
+def procmon_running() -> bool:
+    """Return True while any Process Monitor process is still running."""
+    return bool(_list_procmon_processes())
+
+
+def procmon_clean_stop_verified() -> bool:
+    """Return True only if ProcMon is stopped, exited gracefully, and exported CSV."""
+    return (
+        not procmon_running()
+        and bool(_PROCMON_SESSION.get("last_stop_graceful"))
+        and bool(_PROCMON_SESSION.get("last_export_ok"))
+    )
+
+
+async def _wait_for_procmon_exit(timeout: float) -> list[int]:
+    """Wait up to timeout seconds for all ProcMon processes to exit; return remaining PIDs."""
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        remaining = [proc.pid for proc in _list_procmon_processes()]
+        if not remaining or time.monotonic() >= deadline:
+            return remaining
+        await asyncio.sleep(0.25)
+
+
+def _procmon_stop_timeout(pml_path: str) -> float:
+    """Allow Process Monitor enough time to flush a large backing PML during /Terminate."""
+    try:
+        size_mb = os.path.getsize(pml_path) / (1024 * 1024)
+    except OSError:
+        size_mb = 0.0
+    return min(120.0, max(15.0, 15.0 + size_mb / 10.0))
+
+
+async def _terminate_procmon_instances(procmon_path: str, wait_timeout: float = 30.0) -> tuple[bool, bool, str]:
+    """Gracefully stop all ProcMon instances via /Terminate and wait for clean driver unload.
+
+    Returns (all_stopped, forced_fallback_used, status_message).
+    """
+    if not _list_procmon_processes():
+        return True, False, ""
+
+    term_error = ""
+    try:
+        _, stderr, code = await run_command_async([procmon_path, "/Terminate"], timeout=15)
+        if code == -1 or "timed out" in (stderr or "").lower():
+            term_error = stderr.strip() or "/Terminate command timed out"
+    except Exception as e:
+        term_error = str(e)
+
+    remaining = await _wait_for_procmon_exit(wait_timeout)
+    if not remaining:
+        return True, False, ""
+
+    # Only use a forceful fallback after the graceful flush window has expired.
+    forced_pids: list[int] = []
+    for pid in remaining:
+        try:
+            psutil.Process(pid).kill()
+            forced_pids.append(pid)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            pass
+
+    still_running = await _wait_for_procmon_exit(5.0)
+    if still_running:
+        detail = f" {term_error}" if term_error else ""
+        return False, bool(forced_pids), (
+            f"[-] Failed to stop ProcMon cleanly; remaining PID(s): {still_running}.{detail} "
+            "ProcMon may be elevated under a different security context."
         )
 
-    # Convert PML -> CSV asynchronously
+    return True, bool(forced_pids), (
+        f"[!] ProcMon did not exit within {wait_timeout:.0f}s after /Terminate; "
+        f"force-terminated PID(s) {forced_pids}. Kernel driver cleanup may be incomplete."
+    )
+
+
+async def _export_procmon_csv(procmon_path: str, pml_path: str, csv_path: str) -> tuple[bool, str]:
+    """Export a backing PML to CSV synchronously, waiting for ProcMon to finish writing."""
+    if not os.path.isfile(pml_path) or os.path.getsize(pml_path) == 0:
+        return False, f"PML file is missing or empty: {pml_path}"
+    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
     if os.path.isfile(csv_path):
         try:
             os.remove(csv_path)
-        except Exception:
-            pass
+        except OSError as e:
+            return False, f"Could not remove stale CSV {csv_path}: {e}"
 
-    conv_args = ["/OpenLog", pml_path, "/SaveAs", csv_path, "/AcceptEula"]
-    _, conv_pid = await launch_gui_app_proc(procmon_path, conv_args)
+    size_mb = os.path.getsize(pml_path) / (1024 * 1024)
+    timeout = int(min(600, max(60, 45 + size_mb / 2)))
+    cmd = [procmon_path, "/OpenLog", pml_path, "/SaveAs", csv_path, "/AcceptEula"]
+    try:
+        stdout, stderr, code = await run_command_async(cmd, timeout=timeout)
+    except Exception as e:
+        return False, f"CSV export failed: {e}"
 
-    # Poll for CSV
-    for _ in range(25):
-        await asyncio.sleep(2)
-        if os.path.isfile(csv_path) and os.path.getsize(csv_path) > 0:
-            await asyncio.sleep(1)
-            break
-
-    if conv_pid and psutil.pid_exists(conv_pid):
+    if code == -1 or "timed out" in (stderr or "").lower():
         try:
-            psutil.Process(conv_pid).kill()
-        except Exception:
+            if os.path.isfile(csv_path):
+                os.remove(csv_path)
+        except OSError:
             pass
+        return False, f"CSV export timed out after {timeout}s; partial CSV removed."
 
-    if not os.path.isfile(csv_path):
-        return f"ProcMon stopped, but CSV export was not generated at: {csv_path}. PML size: {os.path.getsize(pml_path) if os.path.isfile(pml_path) else 0} bytes"
+    if os.path.isfile(csv_path) and os.path.getsize(csv_path) > 0:
+        return True, f"{csv_path} ({os.path.getsize(csv_path)} bytes)"
+    detail = (stderr or stdout or "").strip()
+    return False, f"CSV export failed for {pml_path}: {detail or 'Process Monitor produced no CSV'}"
 
-    # Analyze CSV summary
+
+def _analyze_procmon_csv(csv_path: str, pml_path: str, filter_process: str = "", ignore_noise: bool = True) -> str:
+    """Stream-analyze a ProcMon CSV export without loading the whole file into memory."""
     total_events = 0
     filtered_events = 0
     file_ops = 0
@@ -159,52 +165,52 @@ async def procmon_stop(
     unique_procs = set()
     noise_count = 0
 
-    # Read and sanitize CSV to handle UTF-16/UTF-8 BOM and prevent _csv.Error: line contains NUL
     with open(csv_path, "rb") as bf:
-        raw_bytes = bf.read()
+        prefix = bf.read(4)
+        bf.seek(0)
+        if prefix.startswith(b"\xff\xfe") or prefix.startswith(b"\xfe\xff"):
+            text_stream = io.TextIOWrapper(bf, encoding="utf-16", errors="replace", newline="")
+        elif prefix.startswith(b"\xef\xbb\xbf"):
+            text_stream = io.TextIOWrapper(bf, encoding="utf-8-sig", errors="replace", newline="")
+        else:
+            text_stream = io.TextIOWrapper(bf, encoding="utf-8", errors="replace", newline="")
 
-    if raw_bytes.startswith(b"\xff\xfe"):
-        csv_text = raw_bytes.decode("utf-16", errors="replace")
-    elif raw_bytes.startswith(b"\xef\xbb\xbf"):
-        csv_text = raw_bytes.decode("utf-8-sig", errors="replace")
-    else:
-        try:
-            csv_text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            csv_text = raw_bytes.decode("cp1252", errors="replace")
-
-    sanitized_lines = [line.replace("\x00", "") for line in csv_text.splitlines() if line.strip()]
-    reader = csv.reader(sanitized_lines)
-    header = next(reader, None)
-    for row in reader:
-            if not row:
-                continue
-            total_events += 1
-            if len(row) >= 4:
-                proc_name = row[1].strip('" ')
-                operation = row[3].strip('" ')
-
-                if filter_process and filter_process.lower() not in proc_name.lower():
+        with text_stream:
+            reader = csv.reader(text_stream)
+            next(reader, None)  # header
+            for row in reader:
+                if not row:
                     continue
+                total_events += 1
+                if len(row) >= 4:
+                    proc_name = row[1].replace("\x00", "").strip('" ')
+                    operation = row[3].replace("\x00", "").strip('" "')
 
-                if ignore_noise and proc_name in KNOWN_SYSTEM_NOISE:
-                    noise_count += 1
-                    continue
+                    if filter_process and filter_process.lower() not in proc_name.lower():
+                        if total_events >= 100000:
+                            break
+                        continue
 
-                filtered_events += 1
-                unique_procs.add(proc_name)
+                    if ignore_noise and proc_name in KNOWN_SYSTEM_NOISE:
+                        noise_count += 1
+                        if total_events >= 100000:
+                            break
+                        continue
 
-                if any(k in operation for k in ["CreateFile", "WriteFile", "ReadFile", "DeleteFile", "SetDispositionInformationFile"]):
-                    file_ops += 1
-                elif "Reg" in operation:
-                    reg_ops += 1
-                elif any(k in operation for k in ["TCP", "UDP"]):
-                    net_ops += 1
-                elif any(k in operation for k in ["Process Create", "Thread Create", "Load Image"]):
-                    proc_ops += 1
+                    filtered_events += 1
+                    unique_procs.add(proc_name)
 
-            if total_events >= 100000:
-                break
+                    if any(k in operation for k in ["CreateFile", "WriteFile", "ReadFile", "DeleteFile", "SetDispositionInformationFile"]):
+                        file_ops += 1
+                    elif "Reg" in operation:
+                        reg_ops += 1
+                    elif any(k in operation for k in ["TCP", "UDP"]):
+                        net_ops += 1
+                    elif any(k in operation for k in ["Process Create", "Thread Create", "Load Image"]):
+                        proc_ops += 1
+
+                if total_events >= 100000:
+                    break
 
     lines = [
         "=== ProcMon Analysis Summary ===",
@@ -229,6 +235,156 @@ async def procmon_stop(
     return "\n".join(lines)
 
 
+async def procmon_start(output_path: str = _DEFAULT_PROCMON_PML) -> str:
+    """Start Sysinternals Process Monitor capture in background with a backing PML file."""
+    if not feature_enabled("MAL_MCP_ENABLE_DYNAMIC"):
+        return (
+            "Error: Refused. Feature 'MAL_MCP_ENABLE_DYNAMIC' is disabled by default for security.\n"
+            "To enable this capability in your Flare-VM sandbox, set environment variable MAL_MCP_ENABLE_DYNAMIC=1."
+        )
+    try:
+        output_path = str(validate_output_path(output_path))
+    except Exception as e:
+        return f"[-] Security Refusal: {e}"
+
+    try:
+        procmon_path = resolve_tool("procmon")
+    except FileNotFoundError:
+        return "[-] Tool Unavailable: Sysinternals procmon.exe was not found on Flare-VM."
+    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+
+    # Ensure any prior capture exits cleanly before starting a new one.
+    stopped, forced, stop_msg = await _terminate_procmon_instances(procmon_path, wait_timeout=30.0)
+    if not stopped:
+        return f"[-] Unable to start ProcMon: an existing Process Monitor instance could not be stopped.\n{stop_msg}"
+    _PROCMON_SESSION.update({
+        "pid": None,
+        "pids": [],
+        "pml": None,
+        "procmon_path": None,
+        "forced_termination": False,
+        "last_stop_graceful": False,
+        "last_export_ok": False,
+    })
+
+    # A stale PML must never be mistaken for a fresh capture.
+    if os.path.exists(output_path):
+        try:
+            os.remove(output_path)
+        except OSError as e:
+            return f"[-] Unable to start ProcMon: cannot remove existing backing file {output_path}: {e}"
+    if os.path.exists(output_path):
+        return f"[-] Unable to start ProcMon: backing file still exists at {output_path}."
+
+    args = ["/BackingFile", output_path, "/Quiet", "/Minimized", "/AcceptEula"]
+    res, launch_pid = await launch_gui_app_proc(procmon_path, args)
+    if not launch_pid:
+        return f"[-] Failed to launch ProcMon: {res}"
+
+    deadline = time.monotonic() + 15.0
+    while time.monotonic() < deadline:
+        await asyncio.sleep(0.5)
+        procs = _list_procmon_processes()
+        if procs and os.path.isfile(output_path) and os.path.getsize(output_path) > 0:
+            pids = [p.pid for p in procs]
+            size = os.path.getsize(output_path)
+            _PROCMON_SESSION.update({
+                "pid": pids[-1],
+                "pids": pids,
+                "pml": output_path,
+                "procmon_path": procmon_path,
+                "forced_termination": False,
+            })
+            return (
+                f"=== ProcMon Started ===\n"
+                f"Executable:   {procmon_path}\n"
+                f"Backing PML:  {output_path} ({size} bytes allocated)\n"
+                f"Status:       Capturing all system events in background.\n"
+                f"Next:         Execute target, then call 'procmon_stop' to export summary."
+            )
+
+    cleanup_note = ""
+    if _list_procmon_processes():
+        stopped_cleanup, forced_cleanup, cleanup_msg = await _terminate_procmon_instances(procmon_path, wait_timeout=10.0)
+        if not stopped_cleanup or forced_cleanup:
+            cleanup_note = f"\nCleanup: {cleanup_msg}"
+
+    return (
+        f"[-] ProcMon did not become ready within 15s (launch status: {res}).\n"
+        f"    Backing PML was not allocated at {output_path}.\n"
+        f"[!] Note: Sysinternals ProcMon requires Administrator elevation to load PROCMON24.SYS driver.\n"
+        f"    If running in non-elevated context, launch your terminal/IDE as Administrator or accept UAC prompt."
+        f"{cleanup_note}"
+    )
+
+
+async def procmon_stop(
+    pml_path: str = _DEFAULT_PROCMON_PML,
+    csv_path: str = r"C:\temp\mal_mcp\procmon.csv",
+    filter_process: str = "",
+    ignore_noise: bool = True
+) -> str:
+    """Stop Process Monitor cleanly, export captured PML to CSV, and analyze event operations with optional noise filtering."""
+    if not feature_enabled("MAL_MCP_ENABLE_DYNAMIC"):
+        return (
+            "Error: Refused. Feature 'MAL_MCP_ENABLE_DYNAMIC' is disabled by default for security.\n"
+            "To enable this capability in your Flare-VM sandbox, set environment variable MAL_MCP_ENABLE_DYNAMIC=1."
+        )
+
+    # Follow a custom path used by procmon_start when the caller leaves pml_path at its default.
+    session_pml = _PROCMON_SESSION.get("pml")
+    if pml_path == _DEFAULT_PROCMON_PML and session_pml and session_pml != _DEFAULT_PROCMON_PML:
+        pml_path = session_pml
+
+    try:
+        pml_path = str(validate_output_path(pml_path))
+        csv_path = str(validate_output_path(csv_path))
+    except Exception as e:
+        return f"[-] Security Refusal: {e}"
+
+    try:
+        procmon_path = resolve_tool("procmon")
+    except FileNotFoundError:
+        return "[-] Tool Unavailable: Sysinternals procmon.exe was not found on Flare-VM."
+    os.makedirs(os.path.dirname(csv_path), exist_ok=True)
+
+    # /Terminate flushes outstanding events and unloads the minifilter driver cleanly;
+    # wait for the process to exit before converting so the PML is complete and no driver residue remains.
+    stopped, forced, stop_msg = await _terminate_procmon_instances(
+        procmon_path,
+        wait_timeout=_procmon_stop_timeout(pml_path),
+    )
+    effective_forced = bool(forced or _PROCMON_SESSION.get("forced_termination"))
+    _PROCMON_SESSION.update({
+        "pid": None,
+        "pids": [],
+        "forced_termination": effective_forced,
+        "last_stop_graceful": bool(stopped and not effective_forced),
+        "last_export_ok": False,
+    })
+    if not stopped:
+        return f"[-] {stop_msg}"
+
+    if not os.path.isfile(pml_path) or os.path.getsize(pml_path) == 0:
+        pml_sz = os.path.getsize(pml_path) if os.path.isfile(pml_path) else 0
+        note = f"\n{stop_msg}" if stop_msg else ""
+        return (
+            f"[-] ProcMon capture file not found or empty ({pml_path}, size={pml_sz} bytes).\n"
+            f"[!] Note: Sysinternals ProcMon requires Administrator elevation to load PROCMON24.SYS driver.\n"
+            f"    If running in non-elevated context, launch your terminal/IDE as Administrator.{note}"
+        )
+
+    exported, export_msg = await _export_procmon_csv(procmon_path, pml_path, csv_path)
+    if not exported:
+        return f"[-] ProcMon stopped, but {export_msg}"
+    _PROCMON_SESSION["last_export_ok"] = True
+
+    summary = _analyze_procmon_csv(csv_path, pml_path, filter_process=filter_process, ignore_noise=ignore_noise)
+    if stop_msg:
+        summary = f"{stop_msg}\n{summary}"
+    return summary
+
+
 async def procmon_export_csv(pml_path: str, csv_path: str) -> str:
     """Export an existing PML log file to CSV format safely without shell execution."""
     if not feature_enabled("MAL_MCP_ENABLE_DYNAMIC"):
@@ -249,11 +405,11 @@ async def procmon_export_csv(pml_path: str, csv_path: str) -> str:
         procmon_path = resolve_tool("procmon")
     except FileNotFoundError:
         return "[-] Tool Unavailable: Sysinternals procmon.exe was not found on Flare-VM."
-    cmd = [procmon_path, "/OpenLog", str(pml_p), "/SaveAs", str(csv_p), "/AcceptEula"]
-    stdout, stderr, code = await run_command_async(cmd, timeout=90)
-    if os.path.isfile(str(csv_p)):
-        return f"Successfully exported CSV: {csv_p} ({os.path.getsize(str(csv_p))} bytes)"
-    return f"Failed to export CSV: {stderr}\n{stdout}"
+
+    ok, msg = await _export_procmon_csv(str(procmon_path), str(pml_p), str(csv_p))
+    if ok:
+        return f"Successfully exported CSV: {msg}"
+    return f"[-] Failed to export CSV: {msg}"
 
 
 async def process_info(pid: int) -> str:

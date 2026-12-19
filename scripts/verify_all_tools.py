@@ -4,7 +4,7 @@ Executes and verifies all tool categories against notepad.exe and synthetic test
 - Category 1: System & Host Diagnostics
 - Category 2: Static Analysis & PE Headers
 - Category 3: Dynamic Analysis & Process Monitoring (ProcMon)
-- Category 4: Network Simulation & Capture (FakeNet, TShark, Sockets)
+- Category 4: Network Monitoring & Capture (TShark, Sockets)
 - Category 5: Memory Injection & Unpacking (PE-sieve, Hollows Hunter, ProcDump, UPX, Overlays)
 - Category 6: Debuggers & Emulators (scdbg, blobrunner, x64dbg scripts, IDA/dnSpy probing)
 - Category 7: Composite Playbooks (triage_full, execute_with_monitoring, behavioral_full, autoruns, persistence, IOC report, unpack_and_triage)
@@ -144,12 +144,10 @@ async def main():
     await run_test("Dynamic", "regshot_snapshot (after)", dynamic.regshot_snapshot("after", workspace_dir=str(TEST_DIR)))
     await run_test("Dynamic", "regshot_snapshot (compare)", dynamic.regshot_snapshot("compare", workspace_dir=str(TEST_DIR)))
 
-    # ── Category 4: Network & Simulation ───────────────────────────────────
-    print("\n>>> 4. NETWORK & SIMULATION")
+    # ── Category 4: Network Monitoring & Capture ───────────────────────────────────
+    print("\n>>> 4. NETWORK MONITORING & CAPTURE")
     await run_test("Network", "network_connections_list", network.network_connections_list())
     await run_test("Network", "monitor_network (short)", network.monitor_network(duration=3))
-    await run_test("Network", "fakenet_start", network.fakenet_start())
-    await run_test("Network", "fakenet_stop", network.fakenet_stop())
     pcap_test = str(TEST_DIR / "net_test.pcap")
     await run_test("Network", "wireshark_capture", network.wireshark_capture(duration=4, output_pcap=pcap_test))
     await run_test("Network", "pcap_analyze", network.pcap_analyze(pcap_path=pcap_test))
