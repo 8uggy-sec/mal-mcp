@@ -1,10 +1,4 @@
-# mal-mcp - Flare-VM Native Malware Analysis MCP Server
-
-[![MCP Badge](https://lobehub.com/badge/mcp/8uggy-sec-mal-mcp)](https://lobehub.com/mcp/8uggy-sec-mal-mcp)
-[![Listed on Best MCP](https://bestmcp.it/badge/listed.svg)](https://bestmcp.it/security/mal-mcp/)
-[![Glama](https://img.shields.io/badge/Glama-Listed-6366F1)](https://glama.ai/mcp/servers/8uggy-sec/mal-mcp)
-[![AgentRank](https://img.shields.io/badge/AgentRank-Listed-0EA5E9)](https://agentrank-ai.com/tool/8uggy-sec--mal-mcp/)
-[![LobeHub](https://img.shields.io/badge/LobeHub-Listed-8B5CF6)](https://lobehub.com/mcp/8uggy-sec-mal-mcp)
+# mal-mcp
 
 [![CI](https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
@@ -12,345 +6,87 @@
 [![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4)](https://github.com/mandiant/flare-vm)
 [![Model Context Protocol](https://img.shields.io/badge/MCP-stdio-555555)](https://modelcontextprotocol.io/)
 
-`mal-mcp` connects Model Context Protocol (MCP) clients to 50 malware analysis tools in a Windows FLARE-VM. Analysts can triage files, monitor sample behavior, scan memory for signs of injection, and use debuggers and analysis playbooks. All tools run locally without a Kali host, WinRM configuration, or SMB shares.
+Connect a Model Context Protocol (MCP) client to 53 static and behavioral analysis tools in a Windows FLARE-VM. Ask for a file hash, inspect a PE, run eight static checks in one call, or recursively triage extracted stages with defanged IOC rollups. The server saves JSON and plain-text reports locally and shows which checks completed.
 
----
+[Quickstart](#quickstart) · [Client setup](docs/configuration.md) · [Usage](docs/usage.md) · [53 tools](docs/tools.md) · [Troubleshooting](docs/troubleshooting.md)
 
-## Tool Categories
+## What can you learn from Notepad?
 
-### 1. System & Host Diagnostics
-- `check_flarevm_status`: Diagnostic check of Flare-VM host info, Windows version, and availability of all installed RE tools.
-- `execute_powershell`: Run arbitrary PowerShell command locally with captured stdout/stderr and exit code.
-- `execute_cmd`: Run CMD / Command Prompt commands locally.
-- `get_file_hash`: MD5, SHA1, and SHA256 hashes of a local file (in-process via `hashlib`).
-- `read_file_hex`: Read binary files or inspect specific offsets and bytes.
-- `list_processes`: Enumerate running processes using `psutil` with process name/PID filtering.
+> Run `triage_full` on `C:\Samples\notepad-demo.exe` without launching it. Explain the clipboard findings and tell me what the evidence actually proves.
 
-### 2. Static Analysis
-- `die_analyze`: Run DetectItEasy (`diec.exe`) for compiler, packer, and protector detection.
-- `floss_extract_strings`: Run Mandiant FLOSS (`floss.exe`) for obfuscated, stack, and tight string recovery.
-- `capa_analyze`: Run Mandiant CAPA (`capa.exe`) for capability detection and ATT&CK mapping.
-- `yara_scan`: Scan one file with yara-python using inline rules, a rule file, a rule directory or the bundled PE checks.
-- `strings_extract`: Extract printable strings using Sysinternals `strings.exe` (ASCII and Unicode).
-- `sigcheck_analyze`: Verify Authenticode digital signatures, certificate validity, publisher, and binary metadata with `sigcheck64.exe`.
-- `entropy_analysis`: Calculate per-section Shannon entropy, detect RWX (Writable + Executable) memory anomalies, and identify packer stubs.
-- `pe_info`: Deep PE header inspection, Imphash calculation, security mitigations (ASLR, DEP, CFG, High Entropy VA), export table parsing, and categorized suspicious API capability profiling (Injection, Anti-Debug, Persistence, Token Manipulation).
-- `dnspy_decompile`: Headless decompilation of .NET assemblies into C# source trees using `dnSpy.Console.exe`.
+![Static triage of a signed Notepad copy. Eight checks completed. capa identified clipboard capability and FLOSS found the OpenClipboard string.](docs/screenshots/notepad-triage.png)
 
-### 3. Dynamic Analysis & Behavioral Monitoring
-- `procmon_start`: Launch Process Monitor (`procmon64.exe`) with backing `.pml` file.
-- `procmon_stop`: Stop ProcMon, export events to CSV, filter system noise, and compute event category breakdown (file, registry, network, process).
-- `procmon_export_csv`: Export an existing PML file to CSV.
-- `process_info`: In-depth inspection of a specific PID (modules, threads, handles, command line, parent PID, sockets).
-- `detect_dropped_files`: Scan `%TEMP%`, `%APPDATA%`, `%LOCALAPPDATA%`, `Public`, and `ProgramData` for newly created or modified files, highlighting executables, scripts, and SHA256 hashes.
-- `regshot_snapshot`: Registry and autostart snapshot (`before`, `after`, `compare`) showing registry keys, services, and tasks created or modified.
+In this run, capa identified a clipboard capability and FLOSS found `OpenClipboard`. A text editor has good reason to support paste. Neither finding shows that Notepad read the clipboard during the analysis. The file was never launched.
 
-### 4. Network Monitoring & Capture
-- `network_connections_list`: Instant (0.1s) point-in-time snapshot of all active listening ports and established sockets with process names, PIDs, and remote IPs.
-- `monitor_network`: Real-time monitoring of newly established TCP connections and DNS cache entries during malware execution.
-- `wireshark_capture`: Start and stop packet capture using `tshark.exe`.
-- `pcap_analyze`: Offline deep packet inspection of `.pcap`/`.pcapng` captures using `tshark.exe` (DNS queries, HTTP requests/URIs, TLS SNI domains, defanged IOCs).
+Read the same run as [plain text](examples/static-analysis-report.txt) or [JSON](examples/static-analysis-report.json). Both examples contain selected output with the local path normalized.
 
-### 5. Memory Injection & Unpacking
-- `pe_sieve_scan`: Scan a running process PID for hooks, shellcode, and replaced headers with `pe-sieve.exe`, triaging and hashing dumped artifacts.
-- `hollows_hunter_scan`: Scan running processes for process hollowing and code injection with `hollows_hunter.exe`. Supports fast targeted scanning by `process_name`, `pid`, or `recent_seconds` (processes spawned in the last N seconds) with module caching.
-- `injection_scan_all`: Full memory scan combining hollows hunter and PE-sieve.
-- `procdump_process`: Dump complete process memory (`.dmp`) using Sysinternals `procdump64.exe` for in-memory string extraction, heap analysis, and C2 config recovery.
-- `de4dot_deobfuscate`: Deobfuscate and unpack .NET assemblies (ConfuserEx, .NET Reactor, SmartAssembly, Dotfuscator, etc.) using `de4dot.exe`.
-- `extract_pe_overlay`: Detect, analyze Shannon entropy, and carve hidden or appended payload overlays from PE files.
-- `upx_unpack`: Attempt automated UPX decompression with `upx.exe -d`.
-- `unpack_detect_and_try`: Multi-engine automated unpacker: detects UPX, .NET obfuscators (`de4dot`), and carved overlays in one unified workflow.
+## Quickstart
 
-### 6. Debuggers & MCP Bridges
-- `x64dbg_load`: Launch target executable in `x64dbg.exe` or `x32dbg.exe` with automatic PE bitness resolution.
-- `x64dbg_attach`: Attach `x64dbg` or `x32dbg` directly to an active or suspended process with automated bitness inspection (WOW64 32-bit vs native 64-bit).
-- `x64dbg_generate_script`: Generate production-grade x64dbg automation scripts (`anti_anti_debug`, `api_tracer`, `unpack_oep`, `custom`).
-- `x64dbg_run_script`: Prepare and save an arbitrary x64dbg script file for execution.
-- `scdbg_emulate_shellcode`: Emulate 32-bit shellcode safely in userspace via Libemu (`scdbg.exe`) without native CPU execution. Intercepts Win32 API calls and dumps unpacked stages.
-- `blobrunner_prepare`: Prepare raw shellcode for live debugging via Flare-VM's `blobrunner.exe` (x86) and `blobrunner64.exe` (x64) with step-by-step debugger attachment workflow.
-- `cutter_load`: Launch Cutter GUI (Rizin/Radare2 graphical frontend) with the target binary.
-- `ida_status`: Probe whether the IDA Pro MCP JSON-RPC server is currently responding on port 13337 and report installed IDA paths.
-- `dnspy_status`: Probe whether the dnSpy GUI MCP server is currently responding on port 50301 and report installed dnSpy paths.
-- `ida_launch_and_wait`: Dynamically discover modern IDA Pro (9.1+, 9.0, 8.x) and launch with a binary, waiting for the IDA MCP server (`127.0.0.1:13337`) to become ready.
+Use a Windows FLARE-VM with Git, Python 3.10+ and [uv](https://docs.astral.sh/uv/getting-started/installation/). Prefer a local checkout? Follow [Install from source](docs/installation.md#install-from-source). For [Claude Desktop](docs/configuration.md#claude-desktop-and-cursor), [Cursor](docs/configuration.md#claude-desktop-and-cursor), [Claude Code](docs/configuration.md#claude-code) or [OpenCode](docs/configuration.md#opencode), use the matching configuration and continue at step 2.
 
-### 7. Composite Playbooks & Persistence Auditing
-- `triage_full`: Complete automated static triage: Hashes + Authenticode + PE structure + DIE + Section Entropy & RWX + CAPA + FLOSS + YARA.
-- `unpack_and_triage`: End-to-end automated pipeline: detects packing/obfuscation, unpacks payload (UPX, .NET de4dot, or carved overlay) with physical artifact tracking, and runs deep static triage with comparative diff.
-- `generate_ioc_report`: Compile an automated, defanged Threat Intelligence & IOC Markdown report (hashes, Authenticode, suspicious APIs, defanged candidate C2 URLs/IPs/domains with `is_global` validation, MITRE ATT&CK TTPs).
-- `autoruns_analyze`: Run Sysinternals Autoruns with non-Microsoft noise filtering (`-m`) and structured Markdown table output grouped by category.
-- `persistence_audit`: Comprehensive forensic persistence audit across Registry Run/RunOnce, Startup Folders, Winlogon overrides, IFEO debugger hijacks, AppInit_DLLs, WMI subscriptions, Scheduled Tasks, and Services.
-- `execute_with_monitoring`: Run binary under Procmon capture with isolated per-run artifact workspaces (`C:\temp\mal_mcp\runs\<id>`), fail-closed prechecks, process tree tracking, and a process cleanup status.
-- `behavioral_full`: Full dynamic execution pipeline: System baseline -> ProcMon capture -> Process tree tracking -> Mid-flight Hollows Hunter memory injection scan -> Process cleanup and verification -> Filtered ProcMon summary -> Dropped files detection -> Registry diff -> Snapshot advisory.
+### 1. Connect Codex
 
----
+Add this entry to `%USERPROFILE%\.codex\config.toml`. Replace any existing `mal-mcp` entry. The first connection downloads the [pinned source revision](https://github.com/8uggy-sec/mal-mcp/commit/8a6ee394e8ff3af1abe5746a61cff455506f279a). This example limits Codex to seven tools for the walkthrough.
 
-## Installation & Quickstart
+```toml
+[mcp_servers.mal-mcp]
+command = "uvx"
+args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@8a6ee394e8ff3af1abe5746a61cff455506f279a", "mal-mcp"]
+startup_timeout_sec = 120
+tool_timeout_sec = 600
+enabled_tools = ["check_flarevm_status", "get_file_hash", "pe_info", "sigcheck_analyze", "yara_scan", "triage_full", "generate_ioc_report"]
 
-### Run with uvx
-
-On a Windows FLARE-VM with Git, Python 3.10+ and uv installed, use the following stdio configuration. The first launch downloads and builds a pinned revision. The same command is in the [LobeHub manifest](lhm.plugin.json).
-
-```json
-{
-  "mcpServers": {
-    "mal-mcp": {
-      "command": "uvx",
-      "args": [
-        "--from",
-        "git+https://github.com/8uggy-sec/mal-mcp.git@8a6ee394e8ff3af1abe5746a61cff455506f279a",
-        "mal-mcp"
-      ]
-    }
-  }
-}
+[mcp_servers.mal-mcp.env]
+MAL_MCP_ENABLE_DYNAMIC = "0"
+MAL_MCP_ENABLE_SHELL = "0"
+MAL_MCP_ENABLE_STAGE_FETCH = "0"
+MAL_MCP_ENABLE_SSE = "0"
+MAL_MCP_SAMPLE_ROOT = 'C:\Samples'
+MAL_MCP_OUTPUT_ROOT = 'C:\temp\mal_mcp'
 ```
 
-### Install from source
+Restart Codex and open `/mcp` to confirm the connection. If startup fails, [test the pinned install](docs/installation.md#use-a-pinned-revision-with-uvx) in PowerShell. The [configuration guide](docs/configuration.md) covers local installs and timeouts.
 
-Clone the repository into your Flare-VM environment:
+### 2. Prepare a benign file
 
-```bash
-git clone https://github.com/8uggy-sec/mal-mcp.git
-cd mal-mcp
-pip install -e .
+In PowerShell on the VM, copy Windows Notepad and record its SHA-256. The copy refuses to overwrite an existing file.
+
+```powershell
+$folder = 'C:\Samples'
+New-Item -ItemType Directory -Path $folder -Force | Out-Null
+$sample = Join-Path $folder 'notepad-demo.exe'
+[System.IO.File]::Copy("$env:WINDIR\System32\notepad.exe", $sample, $false)
+Get-FileHash -LiteralPath $sample -Algorithm SHA256
 ```
 
-Verify the installation:
+### 3. Ask your client
 
-```bash
-# Verify configuration via entry point
-mal-mcp --check
-# Or directly via python
-python server.py --check
-```
+> Use mal-mcp to run `get_file_hash` on `C:\Samples\notepad-demo.exe`. Show the SHA-256 without launching the executable.
 
-### Prompts and resources
+Compare it with the PowerShell result above. Your Windows build may differ from the example. If the hashes match, try the `triage_full` prompt at the top of this page. Use the returned paths to open `report.txt` or `report.json`. A stage marked `ok` returned usable output. It gives no safety verdict.
 
-In an MCP client, select the `review_evidence` prompt after providing a redacted report. It asks the model to check claims against the supplied evidence and flag gaps without running tools. Open the read-only `mal-mcp://docs/safety` resource for isolation and evidence-handling guidance. It describes defaults and does not read your machine's settings.
+## Where to go next
 
-### Running the Server
-
-Since `mal-mcp` is an MCP server communicating via JSON-RPC over `stdio`, it is invoked by an **MCP Client** or tested interactively in a web browser using the **MCP Inspector**:
-
-The default MCP client configurations below keep live dynamic analysis and shell access disabled. Use this server in its supported Windows FLARE-VM environment.
-
-#### 1. Interactive Testing via MCP Inspector (Web UI)
-```bash
-# Option A: Direct script invocation
-npx @modelcontextprotocol/inspector python server.py
-
-# Option B: Via installed entry point
-npx @modelcontextprotocol/inspector mal-mcp
-```
-*(Open the URL printed in the console, e.g. `http://127.0.0.1:6274`)*
-
-#### 2. MCP Client Configuration (Claude Desktop / Cursor / Antigravity)
-Add to your `claude_desktop_config.json`:
-```json
-{
-  "mcpServers": {
-    "mal-mcp": {
-      "command": "python",
-      "args": [
-        "C:\\path\\to\\mal-mcp\\server.py"
-      ]
-    }
-  }
-}
-```
-*(Or set `"command": "mal-mcp"` without args if installed via `pip install -e .`)*
-
----
-
-## Reading an analysis report
-
-`triage_full`, `execute_with_monitoring`, and `behavioral_full` write `report.json` and `report.txt` in a unique `runs/<id>` directory under `MAL_MCP_OUTPUT_ROOT`. The MCP response lists saved paths and a preview of each stage. Each JSON stage has a name, scope, status and redacted output. Check the stage list and cleanup fields before interpreting results.
-
-| Status | Meaning |
+| Goal | Guide |
 | --- | --- |
-| `ok` | The check returned usable output. This makes no claim about file safety. |
-| `partial` | An observation was incomplete or a required part of the report was unavailable. |
-| `failed` | The operation failed, timed out or was refused. |
-| `skipped` | The operation did not run. |
-| `unavailable` | A required tool or dependency was missing. |
+| Install, update or run the offline tests | [Installation](docs/installation.md) |
+| Connect a client or choose YARA rules | [Configuration](docs/configuration.md) |
+| Interpret a report or review existing behavioral evidence | [Usage](docs/usage.md) |
+| Try more analysis questions | [Copyable prompts](examples/sample-prompts.md) |
+| Look up a tool and its feature gate | [Tool reference](docs/tools.md) |
+| Diagnose missing tools, timeouts or partial reports | [Troubleshooting](docs/troubleshooting.md) |
 
-The saved reports contain the stage text before preview limits. Individual tools can still limit what they collect. A standalone tool that uses the evidence wrapper saves oversized redacted text in `evidence/<id>.txt` and includes the path only after writing succeeds. Redaction covers common credential patterns and can miss sensitive data. Restrict access to the output directory and review all artifacts before sharing them. Raw captures, registry exports and dumps can contain personal or sensitive data.
+## Safety and limitations
 
-### YARA configuration
+Use only authorized files in an isolated, disposable VM. Leave live execution, shell access, and guarded stage retrieval disabled for static work. Treat all sample-derived text as untrusted data. Some tools inspect the host even with those features disabled.
 
-For curated coverage, set `MAL_MCP_YARA_RULES` to a trusted local rule file or directory in the MCP server's environment. Directory scans load `.yar` and `.yara` files recursively. An explicit `yara_scan` rule or path takes priority. A missing, empty or invalid configured ruleset fails the stage.
+The server runs locally. Your MCP client may send tool results to a model provider. Review client settings and redact sensitive evidence before sharing. For the scope of each check and the limitations of PID attribution, see [Reading the evidence](docs/usage.md#reading-the-evidence).
 
-Without a configured ruleset, the server checks the two FLARE-VM rules directories and then uses two bundled checks for writable executable sections and entry points outside PE sections. The report identifies the selected source. These structural checks do not identify malware families. A zero-match result does not establish safety.
+[Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [MIT license](LICENSE)
 
-### Interpreting behavioral evidence
+Third-party analysis tools retain their own licenses. The repository does not bundle those binaries. The author (8uggy-sec) assumes no liability for misuse, data loss, system compromise or other damage resulting from this software.
 
-The monitored playbooks keep ProcMon active through process cleanup. The summary reads the entire CSV and separates the observed target and descendant PIDs from other activity. Short-lived children can escape polling, and Windows can reuse PIDs. Check the original PML and CSV for context. TCP and UDP counts describe operations, without packet contents.
-
-Host memory scans, recent file changes and snapshot differences include background activity. The snapshot comparison covers HKCU, HKLM Run and RunOnce, scheduled tasks and service status. Incomplete sources are marked. A host-wide change alone does not identify the process responsible. Review cleanup results and revert the disposable VM snapshot after a live run.
-
-## Security Controls & Environment Variables
-
-`mal-mcp` implements strict fail-closed containment controls. To protect host systems from accidental malware execution, live dynamic execution and raw shell interpreters are disabled by default.
-
-### Feature Flags
-
-| Environment Variable | Default | Permitted Tools | Purpose |
-| :--- | :--- | :--- | :--- |
-| `MAL_MCP_ENABLE_DYNAMIC` | `0` (Disabled) | `behavioral_full`, `execute_with_monitoring`, `procmon_start`, `procmon_stop`, `procmon_export_csv`, `x64dbg_load`, `x64dbg_attach`, `x64dbg_run_script`, `blobrunner_prepare` | Unlocks live malware process detonation, kernel ProcMon tracing, and debugger attachment. |
-| `MAL_MCP_ENABLE_SHELL` | `0` (Disabled) | `execute_powershell`, `execute_cmd` | Unlocks raw PowerShell and CMD execution. |
-| `MAL_MCP_SAMPLE_ROOT` | `C:\Samples` | All static, unpacking, and dynamic tools | Restricts analysis targets to this directory to prevent reading or executing unauthorized host files. |
-| `MAL_MCP_OUTPUT_ROOT` | `C:\temp\mal_mcp` | All tools generating outputs or dumps | Confines all logs, PCAPs, memory dumps, and reports to this directory to prevent path traversal outside the analysis workspace. |
-
-### How to Enable Dynamic Tools & Fix "Feature Disabled" Refusals
-
-If you call a dynamic tool without the flag enabled, `mal-mcp` safely returns:
-```text
-Error: Refused. Feature 'MAL_MCP_ENABLE_DYNAMIC' is disabled by default for security.
-To enable this capability in your Flare-VM sandbox, set environment variable MAL_MCP_ENABLE_DYNAMIC=1.
-```
-
-Only enable a specific feature after the analyst explicitly requests it. Before any live sample execution, confirm the sample is authorized and use an isolated, disposable FLARE-VM snapshot. Never run malware on a production system or the user's host. Do not enable shell access as part of a dynamic-analysis request; shell access requires its own explicit request.
-
-For an explicitly requested dynamic-analysis task, set the dynamic flag only for that server session in PowerShell:
-```powershell
-$env:MAL_MCP_ENABLE_DYNAMIC = "1"
-python server.py
-```
-
-For an MCP client, add this environment block only for that explicitly requested task, and remove it afterward:
-```json
-{
-  "mcpServers": {
-    "mal-mcp": {
-      "command": "python",
-      "args": [
-        "C:\\path\\to\\mal-mcp\\server.py"
-      ],
-      "env": {
-        "MAL_MCP_ENABLE_DYNAMIC": "1"
-      }
-    }
-  }
-}
-```
-
-Do not persist this flag in the user environment. Keep `MAL_MCP_ENABLE_SHELL` unset unless shell access is separately and explicitly requested.
-
----
-
-## Client Configuration
-
-`mal-mcp` connects to any standard Model Context Protocol (MCP) client over `stdio`.
-
-### Standard MCP Configuration Snippet
-
-```json
-{
-  "mcpServers": {
-    "mal-mcp": {
-      "command": "python",
-      "args": [
-        "C:\\path\\to\\mal-mcp\\server.py"
-      ]
-    },
-    "ida-pro-mcp": {
-      "type": "http",
-      "serverUrl": "http://127.0.0.1:13337/mcp"
-    },
-    "dnspy-gui-mcp": {
-      "type": "http",
-      "serverUrl": "http://127.0.0.1:50301/mcp"
-    }
-  }
-}
-```
-
-### Supported AI Clients & Config Locations
-
-- **Claude Desktop**:
-  Edit `%APPDATA%\Claude\claude_desktop_config.json` and paste the snippet above into `"mcpServers"`.
-
-- **Claude Code CLI**:
-  Add it directly from your terminal:
-  ```bash
-  claude mcp add mal-mcp python "C:\path\to\mal-mcp\server.py"
-  ```
-  Or add to your project `.mcp.json` or `~/.claude.json`.
-
-- **Cursor**:
-  Go to **Settings > Features > MCP > Add New MCP Server**:
-  - Name: `mal-mcp`
-  - Type: `command`
-  - Command: `python C:\path\to\mal-mcp\server.py`
-
-- **OpenCode / Cline / Roo Code (VS Code)**:
-  Open the MCP tab in the sidebar and click **Configure**, or edit `cline_mcp_settings.json` / `roo_mcp_settings.json` and add the `mal-mcp` block.
-
-- **Any Other MCP Client (GPT, Windsurf, etc.)**:
-  Use the standard `command: python` with argument pointing to `server.py`.
-
----
-
-## Practical AI Prompts & Usage Examples
-
-Once `mal-mcp` is connected to your AI assistant (Claude Desktop, Antigravity, Cursor, or OpenCode), you can interact in natural language without remembering complex command-line syntax. Here are example prompts:
-
-### 1. Zero-Execution Static Triage
-> *"Run full static triage on `C:\Samples\malware.exe`. Give me the hashes, compiler, section entropy, and MITRE ATT&CK capabilities."*
-- **Invokes**: `triage_full`
-- **Output**: Returns a preview and saves JSON and text reports with all eight stage outcomes.
-
-### 2. Defanged Threat Intel & IOC Extraction
-> *"Generate an automated, defanged Threat Intelligence Markdown report for `C:\Samples\dropper.exe`."*
-- **Invokes**: `generate_ioc_report`
-- **Output**: Generates a clean markdown report containing defanged candidate C2 URLs (`hxxp`), public IPv4 addresses (`1.1.1[.]1`), shell invocations (`cmd.exe /c ...`, `ping ...`), dropped filesystem paths, and PDB debug symbols.
-
-### 3. Automated Unpacking & Payload Carving
-> *"Is `C:\Samples\packed_sample.exe` packed or obfuscated? Detect the packer, unpack it, and triage the clean payload."*
-- **Invokes**: `unpack_and_triage`
-- **Output**: Detects and unpacks UPX stubs, deobfuscates .NET assemblies (ConfuserEx, .NET Reactor, SmartAssembly via `de4dot`), or carves appended PE overlays, running deep static triage on the extracted binary with before/after size diffs.
-
-### 4. Dynamic Behavioral Analysis (Isolated FLARE-VM Only)
-> *"I explicitly authorize live analysis of this authorized sample in my isolated, disposable FLARE-VM snapshot. Run `behavioral_full` for 30 seconds with process tracking and registry monitoring."*
-- **Invokes**: `behavioral_full`
-- **Output**: Establishes registry baseline, starts ProcMon kernel tracing, executes the sample under Win32 Job Object containment, monitors process tree creation, runs a mid-flight Hollows Hunter memory injection scan, attempts process cleanup, detects dropped files, and outputs a registry diff. This playbook may change system state and generate network activity; use only in an isolated, disposable FLARE-VM snapshot after an explicit analyst request.
-
-### 5. Memory Injection & Process Hollowing Scan
-> *"Scan all running processes across the system with Hollows Hunter and PE-sieve to see if any process is hollowed or injected."*
-- **Invokes**: `injection_scan_all`
-- **Output**: Scans every active process, detects inline hooks / shellcode buffers, and carves detected memory artifacts directly to disk for analysis.
-
-### 6. Forensic Persistence & Backdoor Audit
-> *"Audit system persistence mechanisms to see if malware installed any autostart keys, services, or scheduled tasks."*
-- **Invokes**: `persistence_audit`
-- **Output**: Audits Registry Run/RunOnce keys, Startup folders, Winlogon overrides, IFEO debugger hijacks, AppInit_DLLs, WMI event subscriptions, Scheduled Tasks, and non-standard Windows services.
-
-### 7. Interactive GUI Testing (Without an LLM)
-To inspect the 50 registered tools through the MCP Inspector:
-```powershell
-npx @modelcontextprotocol/inspector python server.py
-```
-Keep dynamic analysis and shell access disabled unless the analyst explicitly requests the corresponding capability. Never use the Inspector to execute malware outside an isolated, disposable FLARE-VM snapshot.
-
-### 8. Automated End-to-End Verification Suite
-The verification script performs live system operations, including Process Monitor tracing, packet capture, and launching Notepad. Run it only in a disposable Flare-VM snapshot with the required tools installed.
-
-It exercises the 7 tool categories using `notepad.exe` and synthetic test artifacts:
-```powershell
-python scripts/verify_all_tools.py
-```
-*The script defines 46 verification call sites across static analysis, ProcMon, packet capture, memory scanning, debuggers, and composite playbooks. The script reports skipped, unavailable, partial and failed checks separately and exits successfully only when all recorded checks pass.*
-
----
-
-## Security & Research Disclaimer
-
-> [!WARNING]
-> **FOR AUTHORIZED RESEARCH & EDUCATIONAL PURPOSES ONLY**
->
-> `mal-mcp` is designed strictly for authorized cybersecurity research, malware analysis, reverse engineering, and digital forensics within isolated sandbox environments (such as dedicated Windows Flare-VM virtual machines).
->
-> - **Sandbox Isolation**: Never execute dynamic analysis tools (`behavioral_full`, `execute_with_monitoring`, etc.) on production systems or unisolated host machines. Always execute suspicious binaries inside disposable virtual machines with snapshots enabled.
-> - **Tool Orchestration**: This repository contains Python orchestration code only and does not bundle or redistribute third-party or proprietary binaries. All referenced analysis tools (Sysinternals, Mandiant CAPA/FLOSS, x64dbg, IDA Pro) are the property of their respective copyright holders.
-> - **Limitation of Liability**: The author (`8uggy-sec`) assumes no liability and is not responsible for any misuse, data loss, system compromise, or damages resulting from the use or misuse of this software.
-
+[![MCP Badge](https://lobehub.com/badge/mcp/8uggy-sec-mal-mcp)](https://lobehub.com/mcp/8uggy-sec-mal-mcp)
+[![Listed on Best MCP](https://bestmcp.it/badge/listed.svg)](https://bestmcp.it/security/mal-mcp/)
+[![Glama](https://img.shields.io/badge/Glama-Listed-6366F1)](https://glama.ai/mcp/servers/8uggy-sec/mal-mcp)
+[![AgentRank](https://img.shields.io/badge/AgentRank-Listed-0EA5E9)](https://agentrank-ai.com/tool/8uggy-sec--mal-mcp/)

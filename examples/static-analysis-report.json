@@ -1,0 +1,58 @@
+{
+  "kind": "FLARE-VM FULL STATIC TRIAGE REPORT",
+  "target": "C:\\Samples\\notepad-demo.exe",
+  "stages": [
+    {
+      "name": "Hashes",
+      "status": "ok",
+      "output": "[Excerpt]\nSize:   200704 bytes (196.0 KB)\nMD5:    6f51bcabf1b2b34ad7e670aee6da451f\nSHA1:   f3a517b07528cee3a7399386c58a9c7a59aa96b3\nSHA256: da5807bb0997cc6b5132950ec87eda2b33b1ac4533cf1f7a22a6f3b576ed7c5b",
+      "scope": "file"
+    },
+    {
+      "name": "Signature",
+      "status": "ok",
+      "output": "[Excerpt]\nVerified: Signed\nPublisher: Microsoft Windows\nDescription: Notepad\nProd version: 10.0.19041.5794",
+      "scope": "file"
+    },
+    {
+      "name": "PE",
+      "status": "ok",
+      "output": "[Excerpt]\nMachine:            0x8664 (64-bit AMD64)\nSubsystem:          0x0002 (GUI)\nNumber of Sections: 7",
+      "scope": "file"
+    },
+    {
+      "name": "DIE",
+      "status": "ok",
+      "output": "[Excerpt]\nPE64\nLinker: Microsoft Linker(14.16.27412)\nCompiler: Microsoft Visual C/C++(19.16.27412)[C++]",
+      "scope": "file"
+    },
+    {
+      "name": "Entropy",
+      "status": "ok",
+      "output": "[Excerpt]\nSection        VirtSize      RawSize   Perms  Entropy     Status\n-----------------------------------------------------------------\n.text            148623       148992     R-X     6.27         OK\n.rdata            37512        37888     R--     5.93         OK\n.data             10008         3584     RW-     1.81         OK",
+      "scope": "file"
+    },
+    {
+      "name": "CAPA",
+      "status": "ok",
+      "output": "[Excerpt]\nanalysis | static\nCOLLECTION | Clipboard Data [T1115]\nopen clipboard | host-interaction/clipboard",
+      "scope": "file"
+    },
+    {
+      "name": "FLOSS",
+      "status": "ok",
+      "output": "[Excerpt]\nMin Length: 6\nOpenClipboard\nIsClipboardFormatAvailable\nCloseClipboard",
+      "scope": "file"
+    },
+    {
+      "name": "YARA",
+      "status": "ok",
+      "output": "[Excerpt]\nRules Source: bundled PE baseline (2 structural checks only, no malware family signatures)\nA match is a lead for review. Zero matches do not establish safety.\nTotal Matches: 0",
+      "scope": "file"
+    }
+  ],
+  "cleanup": {},
+  "version": "1.1.0",
+  "created_utc": "2026-12-19T14:13:43.495654+00:00",
+  "status": "ok"
+}

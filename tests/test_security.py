@@ -87,6 +87,9 @@ class TestSecurityHardening(unittest.IsolatedAsyncioTestCase):
         self.assertIn("check_flarevm_status", tool_names)
         self.assertIn("execute_with_monitoring", tool_names)
         self.assertIn("behavioral_full", tool_names)
+        self.assertIn("extract_stage_candidates", tool_names)
+        self.assertIn("fetch_stage_static", tool_names)
+        self.assertIn("multistage_static_triage", tool_names)
         self.assertNotIn("fakenet_start", tool_names)
         self.assertNotIn("fakenet_stop", tool_names)
 

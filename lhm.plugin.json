@@ -1,6 +1,6 @@
 {
   "author": "8uggy-sec",
-  "description": "Local MCP server for Windows FLARE-VM with 50 tools for malware analysis and reverse engineering. Shell access and live dynamic analysis are disabled by default.",
+  "description": "Local MCP server for Windows FLARE-VM with 53 tools for malware analysis and reverse engineering. Shell access, live dynamic analysis, and guarded stage retrieval are disabled by default.",
   "homepage": "https://github.com/8uggy-sec/mal-mcp",
   "identifier": "8uggy-sec-mal-mcp",
   "name": "mal-mcp - Flare-VM Native Malware Analysis MCP Server",
@@ -1760,6 +1760,126 @@
           "result"
         ],
         "title": "unpack_and_triageOutput"
+      }
+    },
+    {
+      "name": "extract_stage_candidates",
+      "description": "Statically extract embedded PE/ZIP/archive/resource/overlay stage candidates with offsets, hashes, types, provenance, and defanged IOCs. Never executes files.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "output_dir": {
+            "default": "",
+            "title": "Output Dir",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "extract_stage_candidatesArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "extract_stage_candidatesOutput"
+      }
+    },
+    {
+      "name": "fetch_stage_static",
+      "description": "Download one HTTPS URL into the output workspace for static analysis only. Disabled by default; requires MAL_MCP_ENABLE_STAGE_FETCH=1. Blocks private/local addresses, validates redirects, enforces size/time limits, and never executes.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "output_dir": {
+            "default": "",
+            "title": "Output Dir",
+            "type": "string"
+          },
+          "max_bytes": {
+            "default": 16777216,
+            "title": "Max Bytes",
+            "type": "integer"
+          },
+          "timeout": {
+            "default": 30,
+            "title": "Timeout",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "fetch_stage_staticArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "fetch_stage_staticOutput"
+      }
+    },
+    {
+      "name": "multistage_static_triage",
+      "description": "Recursively perform static analysis on a sample and its extracted stages: hashes, signature, PE/entropy/CAPA/FLOSS/YARA, behavior heuristics, stage graph, and defanged IOC rollup. Optional guarded stage retrieval requires allow_fetch=True and MAL_MCP_ENABLE_STAGE_FETCH=1. Never executes samples.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          },
+          "max_depth": {
+            "default": 3,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "allow_fetch": {
+            "default": false,
+            "title": "Allow Fetch",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "multistage_static_triageArguments"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "multistage_static_triageOutput"
       }
     }
   ],

@@ -1,0 +1,58 @@
+# Troubleshooting
+
+[Home](../README.md) · [Installation](installation.md) · [Client setup](configuration.md) · [Usage](usage.md)
+
+Start with the first check that fails. Keep shell and live execution disabled while diagnosing a static run.
+
+## The client cannot find mal-mcp
+
+1. Check that the client and the MCP process run in the same Windows VM. A remote client cannot use the VM's local paths automatically.
+2. For a source installation, run the checks below. For uvx, use the [pinned install check](installation.md#use-a-pinned-revision-with-uvx).
+3. Check the client's configuration file, reload it and start a new session. In Codex, use `/mcp` and check the server name.
+
+```powershell
+Test-Path -LiteralPath 'C:\Tools\mal-mcp\.venv\Scripts\mal-mcp.exe'
+& 'C:\Tools\mal-mcp\.venv\Scripts\python.exe' -m pip check
+& 'C:\Tools\mal-mcp\.venv\Scripts\mal-mcp.exe' --check
+```
+
+If the executable is missing, run the [source installation](installation.md#install-from-source) in that checkout. If the client cannot find `uvx`, run `(Get-Command uvx).Source` in PowerShell and use the returned absolute path as the executable.
+
+## The server exits or waits silently
+
+`--check` prints a message and exits. Remove it from the client's launch command. A plain `mal-mcp.exe` process waits for a client on stdio. You do not type chat prompts into that terminal.
+
+If you need a graphical connection test without an LLM, use the [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) with Node.js and npm installed. Connect to the same executable and environment as your client. List tools and try only `get_file_hash` with the [benign test file](usage.md#2-check-file-identity). Keep the Inspector URL private.
+
+## I only see seven tools
+
+The [Codex quickstart](../README.md#quickstart) deliberately allows seven of the 53 registered tools. Other clients may have their own permission controls. A listed tool can also be gated at call time. Check the [reference](tools.md). A refusal from a disabled feature is expected for a gated call.
+
+## The file is missing or access was refused
+
+Check the exact path inside the VM. Use an absolute local path in the configured sample directory. A static check may also accept a generated file under the output root. An offline PCAP must be under the output root. Network shares and Windows device paths are rejected.
+
+```powershell
+Test-Path -LiteralPath 'C:\Samples\notepad-demo.exe' -PathType Leaf
+Get-FileHash -LiteralPath 'C:\Samples\notepad-demo.exe' -Algorithm SHA256
+```
+
+If the demo copy already exists, verify its hash or choose a new filename and update the prompt. The walkthrough refuses to overwrite existing files.
+
+## A hash works but full triage times out
+
+- If startup fails, preinstall the pinned package or check the executable path.
+- If the session connects but `triage_full` times out, check the client tool timeout. Codex uses seconds. OpenCode V2 uses milliseconds. The [examples](configuration.md) allow ten minutes per call.
+- If an individual stage reports an error, inspect its output. Increasing the client's timeout does not change an external tool's own time limit.
+
+## A report says partial or unavailable
+
+Read the stage table and check both saved paths. You can inspect the [JSON with PowerShell](usage.md#reading-the-evidence). Missing Sigcheck, Detect It Easy, capa or FLOSS can leave gaps even when hashing works. Use `check_flarevm_status`, correct the dependency in the VM and restart the MCP client.
+
+If YARA fails, check that the [configured rules](configuration.md#yara-rules) exist and compile. If the report names the bundled PE baseline, no installed rule set was selected. Zero matches are meaningful only for the rules that ran.
+
+If writing a report failed, check free space, permissions and the configured output directory. Preserve the original artifacts. A saved report can show successful checks even if its companion file could not be written.
+
+## I need help with a failure
+
+Include your Windows and Python versions, the mal-mcp revision, client, affected stage and a sanitized error message. Use a benign reproduction. Keep samples, private paths and raw reports out of public issues. Follow the [security policy](../SECURITY.md) for suspected vulnerabilities.

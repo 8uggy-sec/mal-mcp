@@ -23,7 +23,7 @@ class TestDiscovery(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(info.version, __version__)
 
                 tools = (await client.list_tools()).tools
-                self.assertEqual(len({tool.name for tool in tools}), 50)
+                self.assertEqual(len({tool.name for tool in tools}), 53)
 
                 prompts = (await client.list_prompts()).prompts
                 self.assertIn("review_evidence", {p.name for p in prompts})

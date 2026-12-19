@@ -1,7 +1,7 @@
 """Central Security Controls & Containment Boundaries for mal-mcp.
 
 Implements defense-in-depth boundaries:
-1. Feature gating (MAL_MCP_ENABLE_SHELL, MAL_MCP_ENABLE_DYNAMIC, MAL_MCP_ENABLE_SSE)
+1. Feature gating (MAL_MCP_ENABLE_SHELL, MAL_MCP_ENABLE_DYNAMIC, MAL_MCP_ENABLE_SSE, MAL_MCP_ENABLE_STAGE_FETCH)
 2. Strict path validation (canonical resolution, UNC/ADS/device-path rejection, root confinement)
 3. Dynamic target interpreter restriction
 4. Untrusted data wrapping & credential redaction
