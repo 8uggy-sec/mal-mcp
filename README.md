@@ -97,7 +97,7 @@ On a Windows FLARE-VM with Git, Python 3.10+ and uv installed, use the following
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/8uggy-sec/mal-mcp.git@d033eb85d6cfdf59d4e357dcd731417239846373",
+        "git+https://github.com/8uggy-sec/mal-mcp.git@8a6ee394e8ff3af1abe5746a61cff455506f279a",
         "mal-mcp"
       ]
     }
