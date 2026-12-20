@@ -110,7 +110,7 @@ Use this command and argument list instead of the virtual environment executable
   "command": "uvx",
   "args": [
     "--from",
-    "git+https://github.com/8uggy-sec/mal-mcp.git@e44758955abe26364686b1688bee98a961a6fc7b",
+    "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641e55f73354e6ce91f61a527ca",
     "mal-mcp"
   ]
 }
@@ -120,7 +120,7 @@ For Claude Desktop or Cursor, replace only `command` and `args` in the server ob
 
 ```toml
 command = "uvx"
-args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@e44758955abe26364686b1688bee98a961a6fc7b", "mal-mcp"]
+args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641e55f73354e6ce91f61a527ca", "mal-mcp"]
 ```
 
 ## Paths and feature gates

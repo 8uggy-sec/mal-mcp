@@ -39,7 +39,7 @@ Use Git, Python 3.10+ and [uv](https://docs.astral.sh/uv/getting-started/install
 
 ```powershell
 $repo = 'git+https://github.com/8uggy-sec/mal-mcp.git'
-$rev = 'e44758955abe26364686b1688bee98a961a6fc7b'
+$rev = 'e2003e72ab05c641e55f73354e6ce91f61a527ca'
 uvx --from "$repo@$rev" mal-mcp --check
 ```
 
@@ -57,7 +57,7 @@ Merge the `mal-mcp` entry into your existing `mcpServers` object and restart the
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/8uggy-sec/mal-mcp.git@e44758955abe26364686b1688bee98a961a6fc7b",
+        "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641e55f73354e6ce91f61a527ca",
         "mal-mcp"
       ],
       "env": {
