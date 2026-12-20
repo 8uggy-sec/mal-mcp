@@ -187,7 +187,7 @@ async def main():
     print("\n>>> 7. COMPOSITE PLAYBOOKS")
     await run_test("Playbooks", "autoruns_analyze", playbooks.autoruns_analyze(filter_microsoft=True))
     await run_test("Playbooks", "persistence_audit", playbooks.persistence_audit())
-    await run_test("Playbooks", "generate_ioc_report", playbooks.generate_ioc_report(str(TARGET_EXE), output_path=str(TEST_DIR / "notepad_ioc.md")))
+    await run_test("Playbooks", "generate_ioc_report", playbooks.generate_ioc_report(str(TARGET_EXE)))
     await run_test("Playbooks", "execute_with_monitoring", playbooks.execute_with_monitoring(executable=str(TARGET_EXE), duration=5))
     await run_test("Playbooks", "behavioral_full", playbooks.behavioral_full(executable=str(TARGET_EXE), duration=8))
     if os.path.isfile(str(TARGET_UPX)):

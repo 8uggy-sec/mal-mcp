@@ -85,7 +85,11 @@ $report.stages | Where-Object status -ne 'ok' | Select-Object name, output
 ($report.stages | Where-Object name -eq 'YARA').output
 ```
 
-Check that both files were written. The client preview may report a write failure even if a saved file shows successful analysis. A standalone tool using the evidence wrapper may save a longer result under `evidence\<id>.txt`. Use the path the tool returned.
+Check both saved paths. If one format fails to save, the client and the surviving report mark an otherwise successful run `partial`. JSON lists export errors in `write_errors`. A failed analysis stays `failed`. A standalone tool may save a longer result under `evidence\<id>.txt`.
+
+## Standalone IOC reports
+
+Omit `output_path` to give each `generate_ioc_report` call a separate directory under `runs`. Use the returned Markdown path. A custom path must be inside the output root and must be unused. If it already exists, the tool refuses to overwrite it.
 
 ## Multi-stage reports
 
@@ -95,6 +99,8 @@ Check that both files were written. The client preview may report a write failur
 - If saving `evidence.txt` fails, the affected stage is `partial` and its `evidence_path` is empty. The gap identifies the stage and the error type.
 
 ## Review an existing behavioral report
+
+Check the **Observation window** stage for requested and elapsed time. A short memory scan leaves the remaining time for process observations. Elapsed time measures the monitoring window. It cannot establish that the target stayed alive throughout the run.
 
 For a previously authorized run, inspect `cleanup` first. An empty cleanup object is normal in a static report. For a monitored run, check `target_terminated` and `capture_stopped_and_exported`. Treat missing or false values as unresolved. Follow the lab's recovery procedure before reusing the VM.
 

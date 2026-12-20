@@ -4,6 +4,12 @@ Changes below are based on commits reachable from the current `main` branch. Ent
 
 ## Unreleased
 
+### Fixed
+
+- Standalone IOC reports use a separate directory per run. Existing custom output files are preserved.
+- Behavioral monitoring continues to the requested deadline after a short memory scan and records elapsed observation time.
+- When one report format fails to save, the client and the surviving report identify the missing format and reflect incomplete output.
+
 ### Added
 
 - Added JSON and text evidence reports, stage outcomes, saved redacted output for long standalone results, and offline regression fixtures.

@@ -1699,7 +1699,7 @@
     },
     {
       "name": "generate_ioc_report",
-      "description": "Compile an automated, defanged Threat Intelligence & IOC Markdown report (hashes, Authenticode, suspicious APIs, defanged C2 URLs/IPs, MITRE ATT&CK TTPs).",
+      "description": "Create a Markdown report of hashes, signatures, capabilities and defanged candidate indicators. Omit output_path for a separate run directory. An existing file is never overwritten.",
       "inputSchema": {
         "type": "object",
         "properties": {

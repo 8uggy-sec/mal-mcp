@@ -26,13 +26,9 @@ Use one prompt at a time. The file prompts assume you prepared `C:\Samples\notep
 
 ### Create a standalone IOC report
 
-Check the destination in PowerShell before using this prompt. The tool can overwrite a file. If the command returns `True`, choose a new name and check it before proceeding.
+> Use `generate_ioc_report` on `C:\Samples\notepad-demo.exe`. Use the default output directory and show the saved Markdown path. Keep indicators defanged and distinguish strings embedded in the file from observed network traffic.
 
-```powershell
-Test-Path -LiteralPath 'C:\temp\mal_mcp\notepad-demo-review.md'
-```
-
-> Use `generate_ioc_report` on `C:\Samples\notepad-demo.exe`. Save the Markdown report to `C:\temp\mal_mcp\notepad-demo-review.md`. Keep indicators defanged and distinguish strings embedded in the file from observed network traffic.
+Each call gets a [separate report directory](../docs/usage.md#standalone-ioc-reports). If you supply a custom filename, choose one that does not exist.
 
 ### Review evidence without calling tools
 

@@ -93,7 +93,7 @@ For the first run, use `get_file_hash` and `triage_full` with the [Notepad examp
 | `behavioral_full` | Dynamic | Add snapshots and a memory check to monitored execution. |
 | `autoruns_analyze` | — | Summarize startup entries reported by Sysinternals Autoruns. |
 | `persistence_audit` | — | Review host startup settings, services and scheduled tasks. |
-| `generate_ioc_report` | — | Write a Markdown report with candidate indicators from static evidence. |
+| `generate_ioc_report` | — | Save [candidate indicators](usage.md#standalone-ioc-reports) to a new Markdown file per run. Existing files are preserved. |
 | `unpack_and_triage` | — | Attempt extraction and run static triage on the resulting file or original input. |
 | `extract_stage_candidates` | — | Statically extract embedded PE/ZIP/resource/overlay candidates with offsets, hashes, provenance, and defanged IOCs. |
 | `fetch_stage_static` | Stage fetch | Retrieve one HTTPS URL into the output workspace for static analysis only. Blocks private/local addresses, validates redirects, enforces limits, and never executes. |

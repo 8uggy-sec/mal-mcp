@@ -500,6 +500,31 @@ class TestStageTools(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(report["stages"]), 4)
         self.assertCountEqual(report["stages"][-1]["parent_ids"], ["S002", "S003"])
 
+    async def test_missing_multistage_report_marks_preview_and_survivor_partial(self):
+        sample = self._write_sample("document.txt", b"Test document")
+        original_open = Path.open
+        for denied, survivor in (("report.md", "report.json"), ("report.json", "report.md")):
+            def deny_one(path, *args, **kwargs):
+                if path.name == denied:
+                    raise PermissionError("fixture")
+                return original_open(path, *args, **kwargs)
+
+            with self.subTest(denied=denied), patch.object(Path, "open", deny_one), \
+                 patch.object(stages, "_run_stage_tool", return_value={"status": "ok", "output": "fixture"}):
+                preview = await stages.multistage_static_triage(str(sample))
+                self.assertEqual(result_status(preview), "partial")
+                self.assertIn("**Report status**: `partial`", preview)
+                self.assertIn(f"Could not save {denied}", preview)
+                saved, = [Path(line.removeprefix("Saved: ")) for line in preview.splitlines()
+                          if line.startswith("Saved: ")]
+                self.assertEqual(saved.name, survivor)
+                body = saved.read_text(encoding="utf8")
+                if survivor.endswith(".json"):
+                    self.assertEqual(json.loads(body)["status"], "partial")
+                else:
+                    self.assertIn("**Report status**: `partial`", body)
+                self.assertIn(f"Could not save {denied}", body)
+
     async def test_stage_evidence_write_error_is_partial(self):
         sample = self._write_sample("document.txt", b"Test document")
         original_open = Path.open

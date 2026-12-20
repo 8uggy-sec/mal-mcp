@@ -21,7 +21,7 @@ from ..helpers import (
     launch_process_in_job,
     get_run_temp_dir,
 )
-from ..reporting import RunReport, result_status
+from ..reporting import RunReport, result_status, write_new_text
 from ..security import (
     collect_full_output,
     feature_enabled,
@@ -29,7 +29,6 @@ from ..security import (
     validate_dynamic_target,
     validate_output_path,
     wrap_untrusted_data,
-    get_output_root,
     redact_credentials,
 )
 
@@ -149,13 +148,17 @@ async def _monitored_run(executable, arguments, duration, *, full):
             start = time.monotonic()
             deadline = start + duration
             reserve = (8 if duration >= 20 else 2) if full else 0
-            while True:
-                for item in get_process_tree_info(target_proc.pid):
-                    observed[item["pid"]] = item["name"]
-                delay = deadline - reserve - time.monotonic()
-                if delay <= 0:
-                    break
-                await asyncio.sleep(min(2.0, delay))
+
+            async def observe_until(end: float) -> None:
+                while True:
+                    for item in get_process_tree_info(target_proc.pid):
+                        observed[item["pid"]] = item["name"]
+                    delay = end - time.monotonic()
+                    if delay <= 0:
+                        return
+                    await asyncio.sleep(min(2.0, delay))
+
+            await observe_until(deadline - reserve)
 
             if full:
                 # Keep capturing through the scan. Its own events stay outside the PID set.
@@ -166,8 +169,13 @@ async def _monitored_run(executable, arguments, duration, *, full):
                     ))
                 else:
                     report.add("Memory", "[-] Skipped: observation window ended.", scope="host")
-                for item in get_process_tree_info(target_proc.pid):
-                    observed[item["pid"]] = item["name"]
+                # A quick or unavailable scan must not shorten the capture.
+                await observe_until(deadline)
+            report.add(
+                "Observation window",
+                f"{duration}s requested, {time.monotonic() - start:.2f}s elapsed",
+                scope="observed PIDs",
+            )
         except Exception as exc:
             report.add("Execution", f"[-] Execution failed: {exc}", scope="target")
         finally:
@@ -416,16 +424,16 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
         return f"[-] Security Refusal: {e}"
 
     base_name = os.path.basename(file_path)
-    if not output_path:
-        stem = os.path.splitext(base_name)[0]
-        output_path = str(get_output_root() / f"{stem}_ioc_report.md")
-    else:
-        try:
-            output_path = str(validate_output_path(output_path))
-        except Exception as e:
-            return f"[-] Security Refusal on output_path: {e}"
-
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
+    try:
+        if not output_path:
+            stem = os.path.splitext(base_name)[0]
+            output_path = str(get_run_temp_dir("ioc") / f"{stem}_ioc_report.md")
+        destination = validate_output_path(output_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+    except (PermissionError, ValueError) as exc:
+        return f"[-] Security Refusal on output_path: {exc}"
+    except (OSError, RuntimeError) as exc:
+        return f"[-] Could not prepare IOC report directory ({type(exc).__name__})."
 
     # Extract indicators before applying any MCP preview limits.
     with collect_full_output():
@@ -563,12 +571,16 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
 
     report_content = redact_credentials("\n".join(report))
 
-    with open(output_path, "w", encoding="utf-8") as f:
-        f.write(report_content)
+    try:
+        write_new_text(destination, report_content)
+    except FileExistsError:
+        return "[-] IOC report already exists. Choose a new output path or omit output_path."
+    except (OSError, ValueError, RuntimeError) as exc:
+        return f"[-] Could not save IOC report ({type(exc).__name__})."
 
     res = (
         f"=== IOC Report Generated ===\n"
-        f"Saved to: {output_path}\n\n"
+        f"Saved to: {destination}\n\n"
         f"{report_content[:2500]}\n\n"
         f"[... Full report ({len(report_content)} characters) written to {output_path} ...]"
     )

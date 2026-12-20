@@ -12,7 +12,6 @@ import hashlib
 import http.client
 import io
 import ipaddress
-import json
 import math
 import os
 from pathlib import Path
@@ -28,7 +27,7 @@ import zlib
 import pefile
 
 from ..helpers import get_run_temp_dir
-from ..reporting import result_status
+from ..reporting import result_status, save_report_pair, write_new_text
 from ..security import (
     collect_full_output,
     feature_enabled,
@@ -1617,8 +1616,7 @@ async def multistage_static_triage(
         stage["evidence_path"] = ""
         try:
             evidence_path = validate_output_path(stage_dir / "evidence.txt")
-            with evidence_path.open("x", encoding="utf-8", newline="") as stream:
-                stream.write(evidence_text)
+            write_new_text(evidence_path, evidence_text)
             stage["evidence_path"] = str(evidence_path)
         except (OSError, ValueError, RuntimeError) as exc:
             message = f"Could not save stage evidence: {type(exc).__name__}"
@@ -1782,36 +1780,16 @@ async def multistage_static_triage(
         "notes": notes,
     }
     redacted_report = _redact_obj(report_data)
-    json_path = validate_output_path(run_dir / "report.json")
-    md_path = validate_output_path(run_dir / "report.md")
-    write_failed = False
-    saved_paths: list[str] = []
-    try:
-        with json_path.open("x", encoding="utf-8", newline="") as stream:
-            stream.write(json.dumps(redacted_report, ensure_ascii=False, indent=2) + "\n")
-        saved_paths.append(str(json_path))
-    except (OSError, ValueError, RuntimeError) as exc:
-        write_failed = True
-        saved_paths.append(f"[!] Could not save report.json ({type(exc).__name__})")
+    status, artifacts = save_report_pair(
+        run_dir, redacted_report, "report.md", _render_multistage_markdown,
+    )
     markdown = _render_multistage_markdown(redacted_report)
-    try:
-        with md_path.open("x", encoding="utf-8", newline="") as stream:
-            stream.write(markdown + "\n")
-        saved_paths.append(str(md_path))
-    except (OSError, ValueError, RuntimeError) as exc:
-        write_failed = True
-        saved_paths.append(f"[!] Could not save report.md ({type(exc).__name__})")
-    if write_failed and status == "ok":
-        status = "partial"
-        header_status = "partial"
-    else:
-        header_status = status
 
     header = [
-        f"Report status: {header_status}",
+        f"Report status: {status}",
         f"Root: {root_path}",
         f"Stages analyzed: {len(stages)} | max_depth={max_depth} | allow_fetch={bool(allow_fetch)}",
-        *[f"Saved: {path}" for path in saved_paths],
+        *artifacts,
     ]
     preview = wrap_untrusted_data(markdown, max_chars=24000, label="MULTISTAGE STATIC REPORT")
     return "\n".join(header + [preview])
@@ -1953,8 +1931,9 @@ def _render_multistage_markdown(report: dict[str, Any]) -> str:
     else:
         lines.append("- No external retrieval attempts were made.")
     lines.extend(["", "## Unresolved Gaps and Notes"])
-    if report["gaps"]:
-        for gap in report["gaps"]:
+    gaps = report["gaps"] + report.get("write_errors", [])
+    if gaps:
+        for gap in gaps:
             lines.append(f"- {gap}")
     else:
         lines.append("- No unresolved gaps recorded.")

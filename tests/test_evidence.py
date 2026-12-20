@@ -1,6 +1,7 @@
 """Offline fixtures for report integrity and attribution. No live targets or captures."""
 
 import asyncio
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -57,6 +58,54 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
             preview = report.save(self.output)
             self.assertIn("Report status: partial", preview)
             self.assertNotIn("Saved:", preview)
+
+    def test_one_missing_report_updates_every_surviving_format(self):
+        for denied, survivor in (("report.txt", "report.json"), ("report.json", "report.txt")):
+            with self.subTest(denied=denied):
+                directory = self.output / denied
+                directory.mkdir(parents=True)
+                (directory / denied).write_text("prior evidence", encoding="utf8")
+                report = RunReport("test", "fixture")
+                report.add("stage", "ok")
+                preview = report.save(directory)
+                self.assertEqual(result_status(preview), "partial")
+                self.assertIn(f"Could not save {denied}", preview)
+                self.assertNotIn(f"Saved: {directory / denied}", preview)
+                self.assertEqual((directory / denied).read_text(encoding="utf8"), "prior evidence")
+                saved = (directory / survivor).read_text(encoding="utf8")
+                if survivor.endswith(".json"):
+                    self.assertEqual(json.loads(saved)["status"], "partial")
+                else:
+                    self.assertEqual(result_status(saved), "partial")
+                self.assertIn(f"Could not save {denied}", saved)
+
+    def test_json_write_error_removes_incomplete_file_and_keeps_text(self):
+        self.output.mkdir()
+        report = RunReport("test", "fixture")
+        report.add("stage", "ok")
+
+        def interrupted_write(data, stream, **kwargs):
+            stream.write("{")
+            raise OSError("simulated storage failure")
+
+        with patch("mal_mcp.reporting.json.dump", side_effect=interrupted_write):
+            preview = report.save(self.output)
+        self.assertEqual(result_status(preview), "partial")
+        self.assertFalse((self.output / "report.json").exists())
+        text = (self.output / "report.txt").read_text(encoding="utf8")
+        self.assertEqual(result_status(text), "partial")
+        self.assertIn("Could not save report.json", text)
+
+    def test_export_error_does_not_upgrade_failed_analysis(self):
+        self.output.mkdir()
+        (self.output / "report.txt").write_text("prior evidence", encoding="utf8")
+        report = RunReport("test", "fixture")
+        report.add("stage", "[-] Analysis failed")
+        preview = report.save(self.output)
+        self.assertEqual(result_status(preview), "failed")
+        saved = json.loads((self.output / "report.json").read_text(encoding="utf8"))
+        self.assertEqual(saved["status"], "failed")
+        self.assertIn("report.txt", saved["write_errors"][0])
 
     async def test_static_report_keeps_tail_and_stage_status(self):
         blob = "password=secret-value\n" + "X" * 50000 + "LAST-LINE"
@@ -198,6 +247,53 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("counts", text)
         self.assertIn("Recent file changes [ok, host]", text)
 
+    async def test_full_capture_uses_remaining_window_after_short_memory_scan(self):
+        os.environ["MAL_MCP_ENABLE_DYNAMIC"] = "1"
+        now = 0.0
+        cleanup_times = []
+
+        async def start(output_path):
+            Path(output_path).write_bytes(b"synthetic")
+            return "=== ProcMon Started ==="
+
+        async def sleep(seconds):
+            nonlocal now
+            now += seconds
+
+        async def memory(**kwargs):
+            await sleep(1.0)
+            return "mock scan"
+
+        def terminate(*args, **kwargs):
+            cleanup_times.append(now)
+            return [101], []
+
+        def observe(pid):
+            return [{"pid": 102, "name": "late child"}] if now >= 27 else []
+
+        with patch.multiple(
+            playbooks,
+            time=Mock(monotonic=lambda: now),
+            procmon_start=start,
+            procmon_stop=AsyncMock(return_value="counts"),
+            procmon_clean_stop_verified=lambda: True,
+            regshot_snapshot=AsyncMock(return_value="snapshot"),
+            launch_process_in_job=Mock(return_value=(Mock(pid=101), 777)),
+            get_process_tree_info=observe,
+            hollows_hunter_scan=memory,
+            kill_process_tree=terminate,
+            close_job_object=Mock(),
+            detect_dropped_files=AsyncMock(return_value="no changes"),
+        ), patch.object(playbooks.asyncio, "sleep", sleep), \
+             patch.object(playbooks.psutil, "pid_exists", return_value=False):
+            preview = await playbooks.behavioral_full(str(self.sample), duration=30)
+        self.assertEqual(cleanup_times, [30.0])
+        self.assertEqual(result_status(preview), "ok")
+        data, text = self.read_report()
+        self.assertIn("late child", text)
+        self.assertIn("30.00s elapsed", text)
+        self.assertTrue(all(data["cleanup"].values()))
+
     async def test_verifier_marks_incomplete_checks(self):
         from scripts import verify_all_tools as verify
 
@@ -272,6 +368,36 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         ):
             result = await playbooks.generate_ioc_report(str(self.sample))
         self.assertEqual(result_status(result), "partial")
-        report = (self.output / "fixture_ioc_report.md").read_text(encoding="utf8")
+        path, = self.output.glob("runs/*/fixture_ioc_report.md")
+        self.assertIn(str(path), result)
+        report = path.read_text(encoding="utf8")
         self.assertIn("CAPA=unavailable", report)
         self.assertIn("example[.]com", report)
+
+    async def test_ioc_reports_preserve_same_stem_and_explicit_destinations(self):
+        other = self.sample.with_suffix(".txt")
+        other.write_bytes(b"Another harmless document")
+        explicit = self.output / "review.md"
+        with patch.multiple(
+            playbooks,
+            sigcheck_analyze=AsyncMock(return_value="signature"),
+            pe_info=AsyncMock(return_value="file details"),
+            capa_analyze=AsyncMock(return_value="capabilities"),
+            strings_extract=AsyncMock(return_value="fixture"),
+        ):
+            for source in (self.sample, other, self.sample):
+                preview = await playbooks.generate_ioc_report(str(source))
+                self.assertEqual(result_status(preview), "ok")
+            paths = list(self.output.glob("runs/*/fixture_ioc_report.md"))
+            self.assertEqual(len(paths), 3)
+            saved = [path.read_text(encoding="utf8").lower() for path in paths]
+            for source, count in ((self.sample, 2), (other, 1)):
+                digest = hashlib.sha256(source.read_bytes()).hexdigest()
+                self.assertEqual(sum(digest in doc for doc in saved), count)
+            first = await playbooks.generate_ioc_report(str(self.sample), str(explicit))
+            self.assertIn(str(explicit), first)
+            original = explicit.read_bytes()
+            second = await playbooks.generate_ioc_report(str(other), str(explicit))
+            self.assertEqual(result_status(second), "failed")
+            self.assertIn("already exists", second)
+            self.assertEqual(explicit.read_bytes(), original)

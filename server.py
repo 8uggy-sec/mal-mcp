@@ -458,7 +458,7 @@ async def persistence_audit() -> str:
 
 @mcp.tool()
 async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
-    """Compile an automated, defanged Threat Intelligence & IOC Markdown report (hashes, Authenticode, suspicious APIs, defanged C2 URLs/IPs, MITRE ATT&CK TTPs)."""
+    """Create a Markdown report of hashes, signatures, capabilities and defanged candidate indicators. Omit output_path for a separate run directory. An existing file is never overwritten."""
     return await playbooks.generate_ioc_report(file_path=file_path, output_path=output_path)
 
 
