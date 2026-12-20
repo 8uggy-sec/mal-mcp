@@ -42,7 +42,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+vbscript = ["oletools>=0.60,<1"]
 test = [
+    "oletools>=0.60,<1",
     "pytest",
     "pytest-asyncio",
 ]

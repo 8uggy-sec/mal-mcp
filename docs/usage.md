@@ -6,7 +6,7 @@ This walkthrough uses a **copy of Windows Notepad**. You will compare two hashes
 
 ## 1. Confirm the connection
 
-After [installing the server](installation.md) and [connecting your client](configuration.md), ask the client for a tool inventory.
+After [installing the server](installation.md) and [connecting your client](configuration.md), check the tool inventory. In the [static-only profile](configuration.md#static-only-source-profile), use the local status command from the setup guide and continue to step 2. In the full profile, use this prompt.
 
 > Use `check_flarevm_status`. Report which of Sigcheck, Detect It Easy, capa and FLOSS are available. Omit my hostname and local installation paths.
 
@@ -71,25 +71,41 @@ Both examples are excerpts of one real run. The file path was normalized, long o
 | Stage status | What to do |
 | --- | --- |
 | `ok` | Read the result. A completed check is only evidence within its scope. |
+| `not_applicable` | The check does not apply to the input format. It contributes no findings and does not count as a failure. |
 | `partial` | Identify the missing observations before drawing conclusions. |
 | `unavailable` | Check the named dependency and restart the server after installing it. |
 | `skipped` | Read the reason. A disabled feature can be intentional. |
-| `failed` | Inspect the error, path, rule configuration or timeout. |
+| `timeout` | The tool exceeded its time limit. Check the [stage and client timeouts](troubleshooting.md#a-hash-works-but-full-triage-times-out). |
+| `failed` | Inspect the error, path or rule configuration. |
 
 To inspect the bundled JSON example in PowerShell, run this from the repository root. For a new run, substitute the exact `report.json` path returned by your client.
 
 ```powershell
 $report = Get-Content -LiteralPath .\examples\static-analysis-report.json -Raw -Encoding UTF8 | ConvertFrom-Json
-$report.stages | Select-Object name, scope, status
+$report.stages | Select-Object name, scope, status, elapsed_ms
 $report.stages | Where-Object status -ne 'ok' | Select-Object name, output
 ($report.stages | Where-Object name -eq 'YARA').output
 ```
 
+New static reports include `elapsed_ms` per stage. Earlier examples leave it blank. An explicit unsigned result from Sigcheck can complete successfully. Review the signature field separately from the stage status.
+
 Check both saved paths. If one format fails to save, the client and the surviving report mark an otherwise successful run `partial`. JSON lists export errors in `write_errors`. A failed analysis stays `failed`. A standalone tool may save a longer result under `evidence\<id>.txt`.
+
+## Review a text script
+
+For a VBScript file, select **Tools → generate_ioc_report** in MCP Inspector. Enter the full path in `file_path` and select **Execute Tool**. Use `strings_extract` for printable text or `triage_full` for a stage-by-stage report. Keep the server in the [static-only profile](configuration.md#static-only-source-profile).
+
+Use **Tools → vbs_analyze** to run oletools on a text `.vbs` file directly. The optional dependency is installed with `python -m pip install -e ".[vbscript]"` from the repository root. Its results include suspicious keywords and candidate indicators. The IOC report includes those findings when oletools is available. Missing oletools is reported as an incomplete check.
+
+Read **VBScript findings** first. The report cites source lines for common Windows Script Host calls that start PowerShell. If a call references a separate PowerShell script, the report marks coverage as `partial` and lists the path for review. mal-mcp does not open the referenced file automatically. Analyze an authorized copy separately under the sample root. The pattern check reads up to 1 MiB of source and can miss dynamically constructed commands.
+
+The server checks the extension and a bounded content sample. For recognized text scripts, full triage adds Strings and marks capa, FLOSS, PE headers and PE section entropy as `not_applicable`. VBScript triage also adds source line findings and optional oletools findings. The bundled PE-only YARA rules also show `not_applicable`. Configured rules still run. An `ok` report means the applicable checks finished. Script strings alone cannot establish that commands ran or URLs were contacted.
 
 ## Standalone IOC reports
 
 Omit `output_path` to give each `generate_ioc_report` call a separate directory under `runs`. Use the returned Markdown path. A custom path must be inside the output root and must be unused. If it already exists, the tool refuses to overwrite it.
+
+Treat embedded strings as candidates. A missing Strings or capa result leaves a coverage gap. The parser filters common XML schema hosts, dotted fragments within longer identifiers and bare single-label HTTP hosts without a port or path. Review original evidence when those forms matter.
 
 ## Multi-stage reports
 
@@ -98,13 +114,30 @@ Omit `output_path` to give each `generate_ioc_report` call a separate directory 
 - If the 50-stage limit leaves work in the queue, the report counts the unique candidates left unanalyzed. The initial file counts toward the limit. Duplicate files share a stage and retain their parent links.
 - If saving `evidence.txt` fails, the affected stage is `partial` and its `evidence_path` is empty. The gap identifies the stage and the error type.
 
+## Review a saved capture
+
+Use a benign, authorized PCAP or PCAPNG file under `MAL_MCP_OUTPUT_ROOT`. The [static-only profile](configuration.md#static-only-source-profile) includes `pcap_analyze`. If you use a client tool allowlist, include that tool. This workflow needs TShark and a saved file. It does not start a capture or simulate a network service.
+
+> Use only `pcap_analyze` on `C:\temp\mal_mcp\demo.pcapng`. List DNS queries, cleartext HTTP requests, TLS server names and destinations. Cite the first frame for each observation. Keep indicators defanged and explain any missing coverage.
+
+| Evidence | How to interpret it |
+| --- | --- |
+| DNS query | The capture contains a question. Check the response before claiming resolution. |
+| HTTP request | Review the method, host and path. The summary omits query parameters. |
+| TLS server name | A visible name in a handshake can identify the requested service. Encrypted content can remain unknown. |
+| TCP or UDP destination | A packet was addressed to that IP and port. It could be a reply or belong to another process. Check direction and the rest of the exchange. |
+
+The analyzer disables [TShark name resolution](https://www.wireshark.org/docs/man-pages/tshark.html) with `-n`. It summarizes the first occurrence of each field per frame, up to 50,000 frames. Additional frames, malformed records and header-only captures produce a `partial` result when some evidence can be reported. A TShark failure or timeout leaves coverage unknown. Preserve the original capture locally because it may contain private data.
+
+In the full profile, `monitor_network` polls socket states and compares the host DNS cache before and after the window. Short connections may be missed. The DNS cache is shared across processes. The separately gated `wireshark_capture` requires an unused output path and verifies that TShark can read a packet. The behavioral playbooks do not automatically start it.
+
 ## Review an existing behavioral report
 
 Check the **Observation window** stage for requested and elapsed time. A short memory scan leaves the remaining time for process observations. Elapsed time measures the monitoring window. It cannot establish that the target stayed alive throughout the run.
 
 For a previously authorized run, inspect `cleanup` first. An empty cleanup object is normal in a static report. For a monitored run, check `target_terminated` and `capture_stopped_and_exported`. Treat missing or false values as unresolved. Follow the lab's recovery procedure before reusing the VM.
 
-ProcMon summarizes observed process IDs. Short-lived children can escape polling and Windows can reuse IDs. TCP and UDP counts represent operations, without packet contents. Compare them with the original PML or CSV when a conclusion depends on attribution.
+ProcMon summarizes observed process IDs. Short-lived children can escape polling and Windows can reuse IDs. Along with TCP and UDP counts, the report shows up to 25 matching network events with available paths, results and CSV line numbers. Check these against the original CSV and packet timestamps before attributing host traffic to a process.
 
 Host memory observations, recent file changes and registry differences can include unrelated activity. The snapshot covers HKCU, HKLM Run and RunOnce, scheduled tasks and service status. A change in the same time window is a lead to verify.
 

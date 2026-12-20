@@ -162,6 +162,7 @@ def _analyze_procmon_csv(
     total = selected = malformed = noise = outside = name_filtered = 0
     file_ops = reg_ops = tcp_ops = udp_ops = proc_ops = 0
     names = set()
+    network_rows = []
     more_names = False
     noise_names = {name.casefold() for name in KNOWN_SYSTEM_NOISE}
     wanted = filter_process.casefold()
@@ -180,6 +181,8 @@ def _analyze_procmon_csv(
                     return "[-] ProcMon CSV missing required columns: " + ", ".join(required)
                 name_col, op_col = headers.index("process name"), headers.index("operation")
                 pid_col = headers.index("pid") if tracked_pids is not None else None
+                path_col = headers.index("path") if "path" in headers else None
+                result_col = headers.index("result") if "result" in headers else None
                 last_col = max(name_col, op_col, pid_col or 0)
                 for row in reader:
                     if not row:
@@ -218,10 +221,16 @@ def _analyze_procmon_csv(
                         file_ops += 1
                     elif operation.startswith("Reg"):
                         reg_ops += 1
-                    elif operation.startswith("TCP"):
-                        tcp_ops += 1
-                    elif operation.startswith("UDP"):
-                        udp_ops += 1
+                    elif operation.startswith(("TCP", "UDP")):
+                        if operation.startswith("TCP"):
+                            tcp_ops += 1
+                        else:
+                            udp_ops += 1
+                        if pid_col is not None and path_col is not None and len(network_rows) < 25:
+                            if path_col < len(row) and row[path_col].strip():
+                                path = row[path_col].strip().replace(".", "[.]")
+                                result = row[result_col] if result_col is not None and result_col < len(row) else "unknown"
+                                network_rows.append(f"CSV line {reader.line_num}, PID {pid}: {operation} | {path} | {result}")
                     elif operation.startswith(("Process Create", "Thread Create", "Load Image")):
                         proc_ops += 1
             except csv.Error as exc:
@@ -249,6 +258,10 @@ def _analyze_procmon_csv(
         lines.append("  ... additional process names omitted, all events counted")
     if tracked_pids is not None:
         lines.insert(1, "Scope: observed process tree PIDs only. PID reuse and missed short-lived children can affect attribution.")
+        if tcp_ops + udp_ops:
+            lines.append(f"Network event examples with paths: {len(network_rows)} of {tcp_ops + udp_ops}. Review the CSV for all events.")
+            if network_rows:
+                lines.append(wrap_untrusted_data("\n".join(network_rows), label="PROCMON NETWORK EVENTS"))
     if malformed or not total or (tracked_pids is not None and not selected):
         lines.insert(0, "[!] Partial ProcMon evidence: missing, malformed or unmatched events. Review the CSV.")
     return "\n".join(lines)

@@ -156,7 +156,7 @@ class TestStageTools(unittest.IsolatedAsyncioTestCase):
     def test_new_tools_registered(self):
         names = set(server.mcp._tool_manager._tools.keys())
         self.assertTrue({"extract_stage_candidates", "fetch_stage_static", "multistage_static_triage"}.issubset(names))
-        self.assertEqual(len(names), 53)
+        self.assertEqual(len(names), 54)
 
     def test_extract_pe_overlay_embedded_pe_and_iocs(self):
         child = _minimal_pe(text=b"child-stage")

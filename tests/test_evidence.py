@@ -11,7 +11,8 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from mal_mcp.reporting import RunReport, result_status
 from mal_mcp.security import wrap_untrusted_data
-from mal_mcp.tools import dynamic, playbooks, static
+from mal_mcp.tools import dynamic, playbooks, script_review, static, vbs
+from mal_mcp.tools.indicators import analyze_strings
 
 
 class EvidenceTests(unittest.IsolatedAsyncioTestCase):
@@ -121,6 +122,8 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Preview truncated", preview)
         self.assertIn("YARA=ok", preview)
         self.assertEqual(len(data["stages"]), 8)
+        self.assertTrue(all(stage["elapsed_ms"] >= 0 for stage in data["stages"]))
+        self.assertIn("Elapsed: Hashes=", text)
         stages = {s["name"]: s for s in data["stages"]}
         self.assertEqual(stages["DIE"]["status"], "unavailable")
         self.assertEqual(stages["Signature"]["status"], "failed")
@@ -130,6 +133,133 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("secret-value", text + preview + json.dumps(data))
         self.assertFalse((self.output / "evidence").exists())
 
+    async def test_text_script_binary_checks_do_not_start_external_tools(self):
+        with patch.object(static, "resolve_tool") as resolve, patch.object(static.pefile, "PE") as parse:
+            for suffix, encoding in ((".VBS", "utf-8"), (".vbs", "utf-16"), (".ps1", "utf-8-sig")):
+                script = self.root / ("fixture" + suffix)
+                script.write_text("' harmless comment", encoding=encoding)
+                for tool in (static.capa_analyze, static.floss_extract_strings, static.pe_info, static.entropy_analysis):
+                    with self.subTest(suffix=suffix, encoding=encoding, tool=tool.__name__):
+                        result = await tool(str(script))
+                        self.assertEqual(result_status(result), "not_applicable")
+                        self.assertIn("strings_extract", result)
+            resolve.assert_not_called()
+            parse.assert_not_called()
+        self.assertEqual(result_status(await static.capa_analyze(str(self.root / "missing.vbs"))), "failed")
+
+    async def test_binary_renamed_to_script_still_reaches_capa(self):
+        runner = AsyncMock(return_value=("mock capability", "", 0))
+        with patch.object(static, "resolve_tool", return_value="fake"), patch.object(static, "run_command_async", runner):
+            for contents in (b"MZ" + b"A" * 200, b"\x7fELF" + b"B" * 200, bytes(range(256))):
+                file = self.root / "disguised.vbs"
+                file.write_bytes(contents)
+                result = await static.capa_analyze(str(file))
+                self.assertEqual(result_status(result), "ok")
+        self.assertEqual(runner.await_count, 3)
+
+    async def test_script_triage_uses_strings_and_respects_custom_yara(self):
+        script = self.root / "demo.vbs"
+        script.write_text("' harmless comment", encoding="utf8")
+        with patch.object(static, "_DEFAULT_RULE_DIRS", ()), patch.multiple(
+            playbooks, sigcheck_analyze=AsyncMock(return_value="unsigned"), die_analyze=AsyncMock(return_value="text"),
+            strings_extract=AsyncMock(return_value="harmless comment"),
+        ):
+            preview = await playbooks.triage_full(str(script))
+        data, text = self.read_report()
+        self.assertEqual(data["status"], "ok")
+        stages = {stage["name"]: stage["status"] for stage in data["stages"]}
+        self.assertEqual(stages["Strings"], "ok")
+        self.assertEqual(stages["VBScript"], "ok")
+        self.assertEqual(stages["olevba"], "ok")
+        for name in ("CAPA", "FLOSS", "PE", "Entropy", "YARA"):
+            self.assertEqual(stages[name], "not_applicable")
+            self.assertIn(f"{name}=not_applicable", text)
+            self.assertIn(f"{name}=not_applicable", preview)
+        rule = 'rule demo { condition: true }'
+        self.assertIn("Total Matches: 1", await static.yara_scan(str(script), rule_string=rule))
+
+    async def test_script_ioc_coverage_preserves_real_failures(self):
+        script = self.root / "demo.vbs"
+        script.write_text("' harmless comment", encoding="utf8")
+        with patch.object(playbooks, "sigcheck_analyze", AsyncMock(return_value="unsigned")), \
+             patch.object(playbooks, "strings_extract", AsyncMock(side_effect=[
+                 "https://docs.example/hello", "[-] Timeout: STRINGS EXTRACTION",
+             ])):
+            for expected in ("ok", "partial"):
+                path = self.output / f"{expected}.md"
+                preview = await playbooks.generate_ioc_report(str(script), str(path))
+                self.assertEqual(result_status(preview), expected)
+                text = path.read_text(encoding="utf8")
+                self.assertIn(f"Report status: {expected}", text)
+                self.assertIn("PE=not_applicable, CAPA=not_applicable", text)
+                self.assertIn("VBScript", text)
+                if expected == "ok":
+                    self.assertIn("hxxps://docs[.]example/hello", text)
+                else:
+                    self.assertIn("Strings=timeout", text)
+
+    async def test_vbs_ioc_report_surfaces_unreviewed_reference_first(self):
+        script = self.root / "demo.vbs"
+        script.write_text(
+            "On Error Resume Next\n"
+            'Set fixture = CreateObject("WScript.Shell")\n'
+            '\n'
+            'fixture.Run("PowerShell -File \'C:\\Example Folder\\demo.ps1\'"),0\n',
+            encoding="utf-16",
+        )
+        path = self.output / "review.md"
+        with patch.multiple(
+            playbooks, sigcheck_analyze=AsyncMock(return_value="unsigned"),
+            strings_extract=AsyncMock(return_value="shortened extractor output"),
+        ), patch.object(static, "run_command_async") as runner:
+            preview = await playbooks.generate_ioc_report(str(script), str(path))
+        runner.assert_not_called()
+        self.assertEqual(result_status(preview), "partial")
+        report = path.read_text(encoding="utf-8")
+        self.assertLess(report.index("VBScript findings"), report.index("No literal URLs"))
+        for content in (report, preview):
+            self.assertIn("VBScript=partial", content)
+            self.assertIn(r"Line 4 references C:\Example Folder\demo.ps1", content)
+            self.assertIn("hidden window", content)
+            self.assertIn("created on line 2", content)
+            self.assertIn("Line 1 directs", content)
+            self.assertIn("network behavior remain unverified", content)
+
+    def test_vbs_review_ignores_comments_other_objects_and_echoed_commands(self):
+        for statement in (
+            "' sh.Run \"PowerShell C:\\Examples\\demo.ps1\"",
+            "Rem sh.Run \"PowerShell C:\\Examples\\demo.ps1\"",
+            'other.Run "PowerShell C:\\Examples\\demo.ps1"',
+            'sh.Run "echo C:\\Windows\\PowerShell.exe C:\\Examples\\demo.ps1"',
+            'Set sh = Nothing\nsh.Run "PowerShell C:\\Examples\\demo.ps1"',
+        ):
+            text = 'Set sh = CreateObject("WScript.Shell")\n' + statement
+            result = script_review._review_lines(text, False)
+            self.assertEqual(result_status(result), "ok")
+            self.assertNotIn("Line 2 references", result)
+            self.assertNotIn("requests a PowerShell", result)
+
+    async def test_vbs_source_limit_marks_partial(self):
+        script = self.root / "demo.vbs"
+        script.write_text("' fixture comment\n" * 10, encoding="utf8")
+        with patch.object(script_review, "_MAX_BYTES", 25):
+            output = await script_review.review_vbscript(str(script))
+        self.assertEqual(result_status(output), "partial")
+        self.assertIn("limit", output)
+
+    async def test_olevba_static_review_and_report(self):
+        script = self.root / "example.vbs"
+        script.write_text('Set shell = CreateObject("WScript.Shell")\n', encoding="utf8")
+        observed = await vbs.vbs_analyze(str(script))
+        self.assertEqual(result_status(observed), "ok")
+        self.assertIn("WScript.Shell", observed)
+        self.assertEqual(result_status(await vbs.vbs_analyze(str(self.sample))), "not_applicable")
+        with patch.object(playbooks, "sigcheck_analyze", AsyncMock(return_value="unsigned")):
+            preview = await playbooks.generate_ioc_report(str(script))
+        self.assertIn("olevba=ok", preview)
+        report, = self.output.glob("runs/*/example_ioc_report.md")
+        self.assertIn("## olevba findings", report.read_text(encoding="utf8"))
+
     async def test_nonzero_exit_even_with_output_is_failure(self):
         with patch.object(static, "resolve_tool", return_value="fake"), \
              patch.object(static, "run_command_async", AsyncMock(return_value=("partial", "oops", 2))):
@@ -137,6 +267,76 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result_status(result), "failed")
         self.assertIn("partial", result)
         self.assertEqual(result_status("=== BEGIN UNTRUSTED DATA ===\nError: sample string"), "ok")
+
+    async def test_sigcheck_unsigned_needs_an_unambiguous_result(self):
+        unsigned = "fixture.bin:\r\n\tVerified:\tUnsigned\r\n"
+        for stdout, stderr, code, status in (
+            (unsigned, "", 1, "ok"), (unsigned, "read error", 1, "failed"),
+            (unsigned, "", 2, "failed"), ("Description: Unsigned", "", 1, "failed"),
+            (unsigned + "Verified: Signed", "", 1, "failed"), ("Verified: Signed", "", 0, "ok"),
+        ):
+            with patch.object(static, "resolve_tool", return_value="fake"), \
+                 patch.object(static, "run_command_async", AsyncMock(return_value=(stdout, stderr, code))):
+                result = await static.sigcheck_analyze(str(self.sample))
+            self.assertEqual(result_status(result), status)
+            if status == "ok" and code == 1:
+                self.assertIn("exit code 1", result)
+
+    async def test_configurable_static_timeouts(self):
+        runner = AsyncMock(return_value=("", "Command timed out after 22 seconds", -1))
+        with patch.object(static, "resolve_tool", return_value="fake"), \
+             patch.object(static, "run_command_async", runner):
+            for name, function in (("FLOSS", static.floss_extract_strings), ("CAPA", static.capa_analyze)):
+                key = f"MAL_MCP_{name}_TIMEOUT"
+                os.environ[key] = "22"
+                result = await function(str(self.sample))
+                self.assertEqual(runner.await_args.kwargs["timeout"], 22)
+                self.assertEqual(result_status(result), "timeout")
+                for invalid in ("0", "-2", "abc", "1801"):
+                    os.environ[key] = invalid
+                    with self.assertRaises(ValueError):
+                        await function(str(self.sample))
+        self.assertEqual(runner.await_count, 2)
+
+    def test_indicator_context_and_defanging(self):
+        data = analyze_strings(
+            "type:.eq.net/http vendor/example.org/package symbol.8.8.8.8 1.2.3.4.5 "
+            "http://MergedTokens https://schemas.microsoft.com/a "
+            "HTTPS://demo:secret@site.example/path 1.1.1.1:53 api.example.net"
+        )["iocs"]
+        self.assertEqual(data["ipv4"], ["1.1.1[.]1"])
+        self.assertEqual(data["domains"], ["api[.]example[.]net", "site[.]example"])
+        self.assertEqual(data["urls"], ["hxxps://[REDACTED]@site[.]example/path"])
+
+    async def test_missing_strings_is_unknown_and_other_checks_survive(self):
+        with patch.multiple(
+            playbooks, sigcheck_analyze=AsyncMock(return_value="signed"), pe_info=AsyncMock(return_value="pe"),
+            capa_analyze=AsyncMock(side_effect=OSError("missing file")),
+            strings_extract=AsyncMock(return_value="[-] Timeout: STRINGS EXTRACTION"),
+        ):
+            preview = await playbooks.generate_ioc_report(str(self.sample))
+        self.assertEqual(result_status(preview), "partial")
+        report, = self.output.glob("runs/*/fixture_ioc_report.md")
+        text = report.read_text(encoding="utf-8")
+        self.assertIn("CAPA=failed, Strings=timeout", text)
+        self.assertIn("indicators were not assessed", text)
+        self.assertIn("SHA256:", text)
+        self.assertNotIn("No matches", text)
+
+    async def test_failed_ioc_inputs_agree_with_saved_status(self):
+        with patch.multiple(
+            playbooks, get_file_hash=AsyncMock(side_effect=OSError("unreadable")),
+            sigcheck_analyze=AsyncMock(return_value="[-] Tool unavailable"),
+            pe_info=AsyncMock(return_value="[-] analysis failed"),
+            capa_analyze=AsyncMock(side_effect=asyncio.TimeoutError),
+            strings_extract=AsyncMock(return_value="[-] Tool unavailable"),
+        ):
+            preview = await playbooks.generate_ioc_report(str(self.sample))
+        self.assertEqual(result_status(preview), "failed")
+        report, = self.output.glob("runs/*/fixture_ioc_report.md")
+        body = report.read_text(encoding="utf-8")
+        self.assertIn("Report status: failed", body)
+        self.assertIn("CAPA=timeout", body)
 
     async def test_yara_precedence_invalid_rules_and_duplicate_basenames(self):
         with patch.object(static, "_DEFAULT_RULE_DIRS", ()):
@@ -301,6 +501,8 @@ class EvidenceTests(unittest.IsolatedAsyncioTestCase):
             for msg, expected in (
                 ("[-] Tool Unavailable: example", "UNAVAILABLE"),
                 ("[-] Security Refusal: blocked", "FAIL"),
+                ("[-] Timeout: CAPA", "FAIL"),
+                ("[i] Not applicable: example", "SKIP"),
                 ("Error: Refused. Feature 'EXAMPLE' is disabled", "SKIP"),
                 ("Report status: partial", "WARN"),
                 ("Report status: ok", "PASS"),

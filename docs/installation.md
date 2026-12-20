@@ -34,7 +34,7 @@ Already cloned the repo? Start at `Set-Location`. Reuse an existing project virt
 
 The last command prints `mal-mcp server configuration OK`. It checks that the entry point loads. Confirm the MCP connection and external tools separately with [the first analysis](usage.md).
 
-Configure your client to launch `C:\Tools\mal-mcp\.venv\Scripts\mal-mcp.exe` with **no arguments**. The `--check` option exits immediately.
+Configure your client to launch `C:\Tools\mal-mcp\.venv\Scripts\mal-mcp.exe` with `--static-only` for the [restricted profile](configuration.md#static-only-source-profile) or no arguments for the full profile. Both `--check` and `--status` exit immediately.
 
 ### Update an existing checkout
 
@@ -63,6 +63,8 @@ uvx --from git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641e55f7335
 Follow the [uvx settings for your client](configuration.md#using-uvx). A pinned install stays on that revision even when you update a local clone. To upgrade, review the new revision and change the commit in the client's arguments.
 
 ## Optional checks for contributors
+
+To enable the optional VBScript analyzer in the local project environment, run `.\.venv\Scripts\python.exe -m pip install -e ".[vbscript]"` from this checkout, then restart the MCP server. It invokes oletools in the project environment for static review.
 
 From the source checkout, install the test dependencies and run the offline unit and regression suite.
 

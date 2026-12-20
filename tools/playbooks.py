@@ -4,7 +4,6 @@ import asyncio
 import csv
 import io
 import os
-import re
 import shlex
 import time
 from typing import Optional, Union
@@ -21,7 +20,7 @@ from ..helpers import (
     launch_process_in_job,
     get_run_temp_dir,
 )
-from ..reporting import RunReport, result_status, write_new_text
+from ..reporting import RunReport, analysis_status, result_status, write_new_text
 from ..security import (
     collect_full_output,
     feature_enabled,
@@ -32,7 +31,6 @@ from ..security import (
     redact_credentials,
 )
 
-_DYNAMIC_LOCK = asyncio.Lock()
 from .system import get_file_hash
 from .static import (
     die_analyze,
@@ -45,14 +43,35 @@ from .static import (
     strings_extract
 )
 from .dynamic import procmon_start, procmon_stop, procmon_clean_stop_verified, regshot_snapshot, detect_dropped_files
-from .network import is_public_ioc_ip
+from .formats import text_script_type
+from .indicators import analyze_strings, defang_text as _defang_text, extract_capa_ttps
+from .script_review import review_vbscript
+from .vbs import vbs_analyze
 from .injection import hollows_hunter_scan, unpack_detect_and_try_structured
+
+_DYNAMIC_LOCK = asyncio.Lock()
+
+
+async def _run_checks(file_path, checks):
+    """Keep a failed check isolated and time each stage before rendering evidence."""
+    for name, analyze, options in checks:
+        start = time.perf_counter()
+        with collect_full_output():
+            try:
+                output = await analyze(file_path, **options)
+            except asyncio.TimeoutError:
+                output = f"[-] Timeout: {name}"
+            except Exception as exc:
+                output = f"[-] {name} failed: {exc}"
+        yield name, output, round((time.perf_counter() - start) * 1000)
 
 
 async def triage_full(file_path: str) -> str:
-    """Run full automated 8-stage static triage pipeline: Hashes, Signatures, PE structure, DIE, Entropy & RWX, CAPA, FLOSS, YARA."""
+    """Run static triage with additional printable strings for recognized text scripts."""
     try:
-        file_path = str(require_sample_file(file_path, allow_output_root=True))
+        target = require_sample_file(file_path, allow_output_root=True)
+        script = text_script_type(target)
+        file_path = str(target)
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -68,13 +87,15 @@ async def triage_full(file_path: str) -> str:
         ("FLOSS", floss_extract_strings, {"min_length": 6}),
         ("YARA", yara_scan, {}),
     ]
-    with collect_full_output():
-        for name, analyze, options in stages:
-            try:
-                output = await analyze(file_path, **options)
-            except Exception as exc:
-                output = f"[-] {name} failed: {exc}"
-            report.add(name, output)
+    if script:
+        stages.append(("Strings", strings_extract, {"min_length": 4}))
+    if script == "script:vbs":
+        stages.extend((
+            ("VBScript", review_vbscript, {}),
+            ("olevba", vbs_analyze, {}),
+        ))
+    async for name, output, elapsed_ms in _run_checks(file_path, stages):
+        report.add(name, output, elapsed_ms=elapsed_ms)
     return report.save(run_dir)
 
 
@@ -404,22 +425,12 @@ if ($services) {
     return wrap_untrusted_data(stdout, label="PERSISTENCE AUDIT")
 
 
-def _defang_text(text: str) -> str:
-    """Safely defang URLs, domain names, and IPv4 addresses for threat intelligence reporting."""
-    # Defang URLs: http -> hxxp
-    text = re.sub(r"https?://", lambda m: m.group(0).replace("http", "hxxp"), text)
-    # Defang IP addresses: 1.2.3.4 -> 1.2.3[.]4
-    text = re.sub(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b", r"\1.\2.\3[.]\4", text)
-    # Defang common TLD domains: example.com -> example[.]com
-    tlds = r"(?:com|net|org|io|ru|cn|xyz|top|info|biz|me|online|site|cc|tk|to|pw|su|onion)"
-    text = re.sub(rf"\b([a-zA-Z0-9-]+)\.({tlds})\b", r"\1[.]\2", text, flags=re.IGNORECASE)
-    return text
-
-
 async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
-    """Compile an automated, defanged Threat Intelligence & IOC Markdown report for a binary sample."""
+    """Report static indicators and any unresolved script references in Markdown."""
     try:
-        file_path = str(require_sample_file(file_path, allow_output_root=True))
+        target = require_sample_file(file_path, allow_output_root=True)
+        script = text_script_type(target)
+        file_path = str(target)
     except Exception as e:
         return f"[-] Security Refusal: {e}"
 
@@ -435,140 +446,79 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
     except (OSError, RuntimeError) as exc:
         return f"[-] Could not prepare IOC report directory ({type(exc).__name__})."
 
-    # Extract indicators before applying any MCP preview limits.
-    with collect_full_output():
-        hashes_str = await get_file_hash(file_path)
-        sig_str = await sigcheck_analyze(file_path)
-        pe_str = await pe_info(file_path)
-        capa_str = await capa_analyze(file_path)
-        strings_raw = await strings_extract(file_path, min_length=5)
-
-    # 2. Extract Network Indicators from Strings
-    raw_urls = set(re.findall(r"https?://[a-zA-Z0-9\-._~:/?#[\]@!$&'()*+,;=%]+", strings_raw, re.IGNORECASE))
-    SCHEMA_DOMAINS = (
-        "schemas.microsoft.com",
-        "schemas.openxmlformats.org",
-        "www.w3.org",
-        "tempuri.org",
-        "purl.org",
-        "xml.org",
-        "xmlsoap.org",
-        "oasis-open.org",
-    )
-    filtered_urls = {
-        u for u in raw_urls
-        if not any(domain in u.lower() for domain in SCHEMA_DOMAINS)
-    }
-    raw_ips = set(re.findall(r"\b(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\b", strings_raw))
-    # Filter non-routable, private, loopback, or multicast IPs
-    filtered_ips = {ip for ip in raw_ips if is_public_ioc_ip(ip)}
-    raw_pdbs = set(re.findall(r"[a-zA-Z]:\\[^\x00-\x1f<>\":|?*]+\.pdb", strings_raw, re.IGNORECASE))
-
-    # Defang indicators
-    defanged_urls = [_defang_text(u) for u in sorted(filtered_urls)]
-    defanged_ips = [_defang_text(ip) for ip in sorted(filtered_ips)]
-
-    # 3. Extract Candidate Command Lines & Scripting Invocations
-    raw_cmd_lines = {}
-    for line in strings_raw.splitlines():
-        line_clean = line.strip()
-        if len(line_clean) < 8 or len(line_clean) > 300:
-            continue
-        lower = line_clean.lower()
-        if any(trigger in lower for trigger in ("cmd.exe", "powershell", "ping ", "del /", "reg add", "net user", "net localgroup", "wscript", "cscript", "bitsadmin", "certutil", "vssadmin", "schtasks", "sc.exe", "rundll32", "regsvr32", "mshta", "curl ", "wget ")):
-            raw_cmd_lines[line_clean] = None
-
-    # 4. Extract Staged / Dropped File Paths
-    raw_file_paths = {}
-    for line in strings_raw.splitlines():
-        line_clean = line.strip()
-        if len(line_clean) < 6 or len(line_clean) > 260 or line_clean.startswith("File:"):
-            continue
-        m = re.search(r"(?:[a-zA-Z]:\\|%[a-zA-Z_]+%\\)(?:Users|ProgramData|Windows|temp|Documents|Downloads|AppData|Local|Roaming)\\[^\x00-\x1f<>\":|?* ]+\.(?:exe|dll|dat|bin|bat|cmd|vbs|ps1|tmp|txt|ico|png|jpg|sys)", line_clean, re.IGNORECASE)
-        if m:
-            fp = m.group(0)
-            if not fp.lower().endswith(".pdb"):
-                raw_file_paths[fp] = None
-
-    # 5. Extract MITRE ATT&CK TTPs and Capabilities from CAPA
-    ttps = []
-    for line in capa_str.splitlines():
-        line_s = line.strip()
-        if any(marker in line_s for marker in ("ATT&CK", "T1", "T0", "MBC", "objective", "behavior")):
-            if not line_s.startswith("=") and not line_s.startswith("-") and len(line_s) > 4:
-                ttps.append(line_s)
-
-    # 6. Build Report
-    inputs = {"Hashes": hashes_str, "Signature": sig_str, "PE": pe_str, "CAPA": capa_str, "Strings": strings_raw}
+    checks = [
+        ("Hashes", get_file_hash, {}),
+        ("Signature", sigcheck_analyze, {}),
+        ("PE", pe_info, {}),
+        ("CAPA", capa_analyze, {}),
+        ("Strings", strings_extract, {"min_length": 5, "strings_only": True}),
+    ]
+    if script == "script:vbs":
+        checks.append(("VBScript", review_vbscript, {}))
+        checks.append(("olevba", vbs_analyze, {}))
+    inputs = {}
+    timings = []
+    async for name, output, elapsed_ms in _run_checks(file_path, checks):
+        inputs[name] = output
+        timings.append(f"{name}={elapsed_ms}ms")
     statuses = {name: result_status(text) for name, text in inputs.items()}
-    partial = any(status != "ok" for status in statuses.values())
+    overall = analysis_status(statuses.values())
     report = [
-        f"# Threat Intelligence & IOC Report: {base_name}",
-        f"\n**Target File**: `{file_path}`",
-        "**Analysis Mode**: Static & Capability Extraction",
-        "Stage results: " + ", ".join(f"{name}={status}" for name, status in statuses.items()),
-        f"**Generated**: {time.strftime('%Y-%m-%d %H:%M:%S')}\n",
-        "---",
-        "## 1. File Identification & Hashes\n",
-        hashes_str,
-        "\n---",
-        "## 2. Authenticode Signature & Verification\n",
-        sig_str,
-        "\n---",
-        "## 3. PE Structure & Suspicious API Capability Profile\n",
-        pe_str,
-        "\n---",
-        "## 4. Candidate Network Indicators (Unverified Strings - Defanged)\n",
+        "# Static indicator report",
+        "",
+        f"    Target file: {file_path}",
+        f"    Generated: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"    Report status: {overall}",
+        "    Stage results: " + ", ".join(f"{name}={status}" for name, status in statuses.items()),
+        "    Elapsed: " + ", ".join(timings),
+        "",
+        "Treat all strings as untrusted leads. Static matches cannot establish network contact or file creation.",
     ]
 
-    if defanged_urls:
-        report.append("### Extracted Candidate URLs (Defanged)")
-        for u in defanged_urls:
-            report.append(f"- `{u}`")
-        report.append("")
+    def section(title: str, observations: list[str]) -> None:
+        # Indent evidence so markup embedded in strings cannot create active links or images.
+        report.extend(["", f"## {title}", ""])
+        report.extend("    " + line for item in observations for line in item.splitlines())
+
+    if "VBScript" in inputs:
+        section("VBScript findings", [inputs["VBScript"]])
+        if statuses["olevba"] == "ok":
+            section("olevba findings", [inputs["olevba"]])
+        else:
+            section("olevba coverage", [inputs["olevba"]])
+    if statuses["Strings"] == "ok":
+        iocs = analyze_strings(inputs["Strings"], bounded=False)["iocs"]
+        network_keys = ("urls", "domains", "ipv4")
+        no_network = script and not any(iocs[key] for key in network_keys)
+        if no_network:
+            report.extend(["", "No literal URLs, domains or public IPv4 addresses matched in this script's extracted strings."])
+        empty = []
+        for key, title in (
+            ("urls", "Candidate URLs"), ("domains", "Candidate domains"),
+            ("ipv4", "Candidate public IPv4 addresses"), ("commands", "Command-related strings"),
+            ("file_paths", "File paths"), ("registry_keys", "Registry keys"), ("pdb_paths", "PDB paths"),
+        ):
+            values = iocs[key]
+            if values:
+                section(f"{title} ({len(values)})", values)
+            elif not no_network or key not in network_keys:
+                empty.append(title.lower())
+        if empty:
+            report.extend(["", "No matches in the extracted strings for " + ", ".join(empty) + "."])
     else:
-        report.append("- No public HTTP/HTTPS URLs extracted from strings.\n")
+        section("Indicator coverage", ["Strings unavailable. Network and host indicators were not assessed.",
+                                       inputs["Strings"]])
 
-    if defanged_ips:
-        report.append("### Extracted Candidate Public IPv4 Addresses (Defanged)")
-        for ip in defanged_ips:
-            report.append(f"- `{ip}`")
-        report.append("")
+    if statuses["CAPA"] == "ok":
+        ttps = extract_capa_ttps(inputs["CAPA"])
+        section("Capability mappings (capa)", ttps or ["No technique identifiers parsed from capa output."])
+    elif statuses["CAPA"] == "not_applicable":
+        report.extend(["", "capa does not map capabilities for script source."])
     else:
-        report.append("- No public IPv4 addresses extracted from strings.\n")
-
-    if raw_pdbs:
-        report.append("### PDB Debug Paths")
-        for pdb in raw_pdbs:
-            report.append(f"- `{pdb}`")
-        report.append("")
-
-    report.append("---")
-    report.append("## 5. Candidate Command Lines & Shell Invocations\n")
-    if raw_cmd_lines:
-        for cmd in raw_cmd_lines:
-            report.append(f"- `{cmd}`")
-        report.append("")
-    else:
-        report.append("- No shell or scripting command lines identified in strings.\n")
-
-    report.append("---")
-    report.append("## 6. Candidate Staged & Dropped File Paths\n")
-    if raw_file_paths:
-        for fp in raw_file_paths:
-            report.append(f"- `{fp}`")
-        report.append("")
-    else:
-        report.append("- No filesystem paths identified in strings.\n")
-
-    report.append("---")
-    report.append("## 7. MITRE ATT&CK Tactics & Capabilities (CAPA)\n")
-    if ttps:
-        for t in ttps:
-            report.append(f"- {t}")
-    else:
-        report.append("Refer to full CAPA report for complete MITRE ATT&CK mapping.")
-
+        section("Capability coverage", ["Capability mappings were not assessed.", inputs["CAPA"]])
+    for name in ("Hashes", "Signature", "PE"):
+        if statuses[name] != "not_applicable":
+            section(name, [inputs[name]])
     report_content = redact_credentials("\n".join(report))
 
     try:
@@ -584,7 +534,11 @@ async def generate_ioc_report(file_path: str, output_path: str = "") -> str:
         f"{report_content[:2500]}\n\n"
         f"[... Full report ({len(report_content)} characters) written to {output_path} ...]"
     )
-    prefix = "[!] Partial IOC report. Review input stage results.\n" if partial else ""
+    prefix = {
+        "ok": "",
+        "partial": "[!] Partial IOC report. Review the coverage gaps and stage results.\n",
+        "failed": "[-] IOC analysis failed. Review input stage results.\n",
+    }[overall]
     return prefix + wrap_untrusted_data(res, label="IOC REPORT")
 
 

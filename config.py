@@ -116,6 +116,17 @@ CANDIDATE_PATHS = {
 IDA_MCP_PORT = int(os.environ.get("IDA_MCP_PORT", 13337))
 DNSPY_MCP_PORT = int(os.environ.get("DNSPY_MCP_PORT", 50301))
 
+
+def static_timeout(tool: str, *, emulate_decoded: bool = False) -> int:
+    """Read an operator-controlled deadline for expensive static checks."""
+    defaults = {"capa": 300, "floss": 300 if emulate_decoded else 60}
+    key = f"MAL_MCP_{tool.upper()}_TIMEOUT"
+    raw = os.getenv(key, str(defaults[tool])).strip()
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 4 or not 1 <= int(raw) <= 1800:
+        raise ValueError(f"{key} must be an integer between 1 and 1800 seconds")
+    return int(raw)
+
+
 # Cache of resolved tool paths
 _RESOLVED_CACHE = {}
 

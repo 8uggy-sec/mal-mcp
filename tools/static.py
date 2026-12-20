@@ -2,16 +2,32 @@
 
 import math
 import os
+import re
 import pefile
 from pathlib import Path
 from typing import Optional
-from ..config import resolve_tool
+from ..config import resolve_tool, static_timeout
 from ..helpers import run_command_async
 from ..security import require_sample_file, validate_output_path, wrap_untrusted_data
+from .formats import text_script_type
+
+
+def _script_notice(path: str, check: str) -> str | None:
+    kind = text_script_type(Path(path))
+    if not kind:
+        return None
+    label = "VBScript" if kind == "script:vbs" else kind.split(":")[-1].upper() + " script"
+    return (
+        f"[i] Not applicable: {check} does not analyze {label} source. "
+        "Use strings_extract or generate_ioc_report for static script evidence."
+    )
 
 
 def _cli_result(label: str, text: str, code: int, stdout: str) -> str:
     result = wrap_untrusted_data(text, label=label)
+    # run_command_async reserves -1 and empty stdout for its own deadline.
+    if code == -1 and not stdout:
+        return f"[-] Timeout: {label}\n{result}"
     if code != 0:
         return f"[-] {label} failed (exit code {code})\n{result}"
     if not stdout.strip():
@@ -38,7 +54,9 @@ async def die_analyze(file_path: str) -> str:
     return _cli_result("DETECTITEASY ANALYSIS", res, code, stdout)
 
 
-async def floss_extract_strings(file_path: str, min_length: int = 4, emulate_decoded: bool = False) -> str:
+async def floss_extract_strings(
+    file_path: str, min_length: int = 4, emulate_decoded: bool = False, *, strings_only: bool = False,
+) -> str:
     """Run Mandiant FLOSS to extract static, stack, and tight strings (set emulate_decoded=True for deep emulation)."""
     try:
         resolved_path = str(require_sample_file(file_path, allow_output_root=True))
@@ -46,6 +64,8 @@ async def floss_extract_strings(file_path: str, min_length: int = 4, emulate_dec
         return f"[-] Security Refusal: {e}"
 
     try:
+        if notice := _script_notice(resolved_path, "FLOSS"):
+            return notice
         floss_path = resolve_tool("floss")
     except FileNotFoundError:
         return "[-] Tool Unavailable: FLOSS (floss.exe) was not found on Flare-VM."
@@ -54,8 +74,10 @@ async def floss_extract_strings(file_path: str, min_length: int = 4, emulate_dec
         cmd.extend(["--no", "decoded", "--"])
     cmd.append(resolved_path)
 
-    timeout = 300 if emulate_decoded else 60
+    timeout = static_timeout("floss", emulate_decoded=emulate_decoded)
     stdout, stderr, code = await run_command_async(cmd, timeout=timeout)
+    if strings_only and code == 0 and stdout.strip():
+        return _cli_result("FLOSS EXTRACTION", stdout, code, stdout)
     res = f"=== FLOSS String Extraction ===\nFile: {resolved_path}\nMin Length: {min_length}\n\n{stdout}"
     if stderr:
         res += f"\n--- Warnings ---\n{stderr}"
@@ -70,6 +92,8 @@ async def capa_analyze(file_path: str, verbose: bool = False) -> str:
         return f"[-] Security Refusal: {e}"
 
     try:
+        if notice := _script_notice(resolved_path, "capa"):
+            return notice
         capa_path = resolve_tool("capa")
     except FileNotFoundError:
         return "[-] Tool Unavailable: CAPA (capa.exe) was not found on Flare-VM."
@@ -78,7 +102,7 @@ async def capa_analyze(file_path: str, verbose: bool = False) -> str:
         cmd.append("-v")
     cmd.append(resolved_path)
 
-    stdout, stderr, code = await run_command_async(cmd, timeout=300)
+    stdout, stderr, code = await run_command_async(cmd, timeout=static_timeout("capa"))
     res = f"=== CAPA Capability Analysis ===\nFile: {resolved_path}\n\n{stdout}"
     if stderr:
         res += f"\n--- Warnings ---\n{stderr}"
@@ -101,6 +125,8 @@ rule PE_Entry_Point_Outside_Sections {
         pe.is_pe and pe.entry_point_raw > 0 and not defined pe.section_index(pe.entry_point_raw)
 }
 """
+
+_BASELINE_LABEL = "bundled PE baseline (2 structural checks only, no malware family signatures)"
 
 _DEFAULT_RULE_DIRS = (
     Path(r"C:\Tools\yara\rules"),
@@ -129,9 +155,7 @@ def _load_yara_rules(yara, rules_path, rule_string):
                 return yara.compile(filepaths=namespaces), f"directory {path} ({len(files)} files)"
         if configured is not None:
             raise ValueError(f"Missing or empty YARA rules path: {path}")
-    return yara.compile(source=_BASELINE_RULES, includes=False), (
-        "bundled PE baseline (2 structural checks only, no malware family signatures)"
-    )
+    return yara.compile(source=_BASELINE_RULES, includes=False), _BASELINE_LABEL
 
 
 async def yara_scan(file_path: str, rules_path: Optional[str] = None, rule_string: Optional[str] = None) -> str:
@@ -148,6 +172,11 @@ async def yara_scan(file_path: str, rules_path: Optional[str] = None, rule_strin
 
     try:
         rules, label = _load_yara_rules(yara, rules_path, rule_string)
+        if label == _BASELINE_LABEL and text_script_type(Path(resolved_path)):
+            return (
+                "[i] Not applicable: the bundled PE baseline has no script rules. "
+                "Configure MAL_MCP_YARA_RULES with trusted script rules for YARA coverage."
+            )
         matches = rules.match(resolved_path, timeout=60)
         lines = [
             f"=== YARA Scan Results ===",
@@ -184,7 +213,9 @@ async def yara_scan(file_path: str, rules_path: Optional[str] = None, rule_strin
         return f"YARA scan error: {e}"
 
 
-async def strings_extract(file_path: str, min_length: int = 6, encoding: str = "both") -> str:
+async def strings_extract(
+    file_path: str, min_length: int = 6, encoding: str = "both", *, strings_only: bool = False,
+) -> str:
     """Extract printable strings (ASCII/Unicode) using Sysinternals strings."""
     try:
         resolved_path = str(require_sample_file(file_path, allow_output_root=True))
@@ -195,7 +226,7 @@ async def strings_extract(file_path: str, min_length: int = 6, encoding: str = "
         strings_path = resolve_tool("strings")
     except FileNotFoundError:
         return "[-] Tool Unavailable: Sysinternals strings.exe was not found on Flare-VM."
-    cmd = [strings_path, "-accepteula", "-n", str(min_length)]
+    cmd = [strings_path, "-accepteula", "-nobanner", "-n", str(min_length)]
     if encoding == "ascii":
         cmd.append("-a")
     elif encoding == "unicode":
@@ -203,6 +234,8 @@ async def strings_extract(file_path: str, min_length: int = 6, encoding: str = "
     cmd.append(resolved_path)
 
     stdout, stderr, code = await run_command_async(cmd, timeout=60)
+    if strings_only and code == 0 and stdout.strip():
+        return _cli_result("STRINGS EXTRACTION", stdout, code, stdout)
     lines = stdout.splitlines()
     res = (
         f"=== Strings Extraction ===\n"
@@ -279,6 +312,8 @@ async def entropy_analysis(file_path: str) -> str:
 
     pe = None
     try:
+        if notice := _script_notice(resolved_path, "PE section entropy"):
+            return notice
         pe = pefile.PE(resolved_path)
     except Exception as e:
         return f"Failed to parse PE file: {e}"
@@ -385,6 +420,8 @@ async def pe_info(file_path: str) -> str:
 
     pe = None
     try:
+        if notice := _script_notice(resolved_path, "PE header analysis"):
+            return notice
         pe = pefile.PE(resolved_path)
     except Exception as e:
         return f"Failed to parse PE file: {e}"
@@ -526,6 +563,12 @@ async def sigcheck_analyze(file_path: str) -> str:
         lines.append("  No signature or metadata extracted.")
     if stderr:
         lines.append(f"\nWarnings/Errors:\n{stderr}")
+    # Sigcheck returns 1 for a completed unsigned check. Keep the code in the
+    # evidence and never infer success from arbitrary text or a partial result.
+    verified = re.findall(r"(?im)^[ \t]*Verified:[ \t]*([^\r\n]*)", stdout)
+    if code == 1 and not stderr.strip() and [v.strip().lower() for v in verified] == ["unsigned"]:
+        lines.append("Sigcheck exit code 1 (unsigned file).")
+        code = 0
     return _cli_result("SIGCHECK ANALYSIS", "\n".join(lines), code, stdout)
 
 

@@ -77,10 +77,10 @@ async def run_test(category: str, name: str, coro):
     status = "PASS"
     error_msg = ""
     try:
-        res = await coro
+        res = coro if isinstance(coro, str) else await coro
         state = result_status(str(res) if res is not None else "")
-        status = {"ok": "PASS", "failed": "FAIL", "skipped": "SKIP",
-                  "partial": "WARN", "unavailable": "UNAVAILABLE"}[state]
+        status = {"ok": "PASS", "failed": "FAIL", "timeout": "FAIL", "skipped": "SKIP",
+                  "not_applicable": "SKIP", "partial": "WARN", "unavailable": "UNAVAILABLE"}[state]
         if state != "ok":
             error_msg = redact_credentials(str(res))[:120]
     except Exception as e:
@@ -97,6 +97,7 @@ async def run_test(category: str, name: str, coro):
     })
     mark = f"[{status}]"
     print(f"  {mark:<7} {name:<35} ({elapsed:.2f}s) {error_msg}")
+    return status
 
 
 async def main():
@@ -152,9 +153,14 @@ async def main():
     print("\n>>> 4. NETWORK MONITORING & CAPTURE")
     await run_test("Network", "network_connections_list", network.network_connections_list())
     await run_test("Network", "monitor_network (short)", network.monitor_network(duration=3))
-    pcap_test = str(TEST_DIR / "net_test.pcap")
-    await run_test("Network", "wireshark_capture", network.wireshark_capture(duration=4, output_pcap=pcap_test))
-    await run_test("Network", "pcap_analyze", network.pcap_analyze(pcap_path=pcap_test))
+    pcap_test = str(TEST_DIR / f"net_test_{time.time_ns()}.pcap")
+    capture_status = await run_test(
+        "Network", "wireshark_capture", network.wireshark_capture(duration=4, output_pcap=pcap_test),
+    )
+    if capture_status == "PASS":
+        await run_test("Network", "pcap_analyze", network.pcap_analyze(pcap_path=pcap_test))
+    else:
+        await run_test("Network", "pcap_analyze", "[-] Skipped: no verified capture.")
 
     # ── Category 5: Injection & Memory Analysis ────────────────────────────
     print("\n>>> 5. INJECTION & UNPACKING")

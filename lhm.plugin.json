@@ -1,6 +1,6 @@
 {
   "author": "8uggy-sec",
-  "description": "Local MCP server for Windows FLARE-VM with 53 tools for malware analysis and reverse engineering. Shell access, live dynamic analysis, and guarded stage retrieval are disabled by default.",
+  "description": "Local MCP server for Windows FLARE-VM with 54 tools for malware analysis and reverse engineering. Shell access, live dynamic analysis, and guarded stage retrieval are disabled by default.",
   "homepage": "https://github.com/8uggy-sec/mal-mcp",
   "identifier": "8uggy-sec-mal-mcp",
   "name": "mal-mcp - Flare-VM Native Malware Analysis MCP Server",
@@ -1880,6 +1880,36 @@
           "result"
         ],
         "title": "multistage_static_triageOutput"
+      }
+    },
+    {
+      "name": "vbs_analyze",
+      "description": "Review a VBScript file with oletools for suspicious keywords, decoded strings, and candidate indicators.",
+      "inputSchema": {
+        "properties": {
+          "file_path": {
+            "title": "File Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file_path"
+        ],
+        "title": "vbs_analyzeArguments",
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "vbs_analyzeOutput",
+        "type": "object"
       }
     }
   ],

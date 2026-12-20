@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-from typing import Callable, Iterator, TextIO
+from typing import Callable, Iterable, Iterator, TextIO
 
 from ._version import __version__
 from .security import redact_credentials, validate_output_path
@@ -14,6 +14,10 @@ from .security import redact_credentials, validate_output_path
 def result_status(text: str) -> str:
     """Only interpret server-generated prefixes, never keywords inside tool data."""
     first = text.lstrip().split("\n", 1)[0].lower()
+    if first.startswith("[i] not applicable:"):
+        return "not_applicable"
+    if first.startswith("[-] timeout:"):
+        return "timeout"
     if first.startswith(("[-] tool unavailable", "tool unavailable:", "no yara rules")):
         return "unavailable"
     if first.startswith(("[-] skipped", "skipped:", "error: refused. feature")) or (
@@ -28,6 +32,14 @@ def result_status(text: str) -> str:
     )):
         return "failed"
     return "ok"
+
+
+def analysis_status(statuses: Iterable[str]) -> str:
+    """Count only applicable checks, retaining failures or missing coverage."""
+    applicable = {status for status in statuses if status != "not_applicable"}
+    if "ok" not in applicable:
+        return "failed"
+    return "ok" if applicable == {"ok"} else "partial"
 
 
 @contextmanager
@@ -100,6 +112,7 @@ class Stage:
     status: str
     output: str
     scope: str
+    elapsed_ms: int | None = None
 
 
 @dataclass
@@ -111,16 +124,16 @@ class RunReport:
     version: str = __version__
     created_utc: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
-    def add(self, name: str, output: str, *, scope: str = "file", status: str | None = None):
-        self.stages.append(Stage(name, status or result_status(output), redact_credentials(output), scope))
+    def add(self, name: str, output: str, *, scope: str = "file", status: str | None = None,
+            elapsed_ms: int | None = None):
+        self.stages.append(Stage(name, status or result_status(output), redact_credentials(output), scope, elapsed_ms))
 
     def save(self, directory: Path) -> str:
         """Save both formats independently and advertise only successful writes."""
-        status = "ok"
-        if (not self.stages or not any(s.status == "ok" for s in self.stages)
-                or any(s.name == "Execution" and s.status != "ok" for s in self.stages)):
+        status = analysis_status(s.status for s in self.stages)
+        if any(s.name == "Execution" and s.status != "ok" for s in self.stages):
             status = "failed"
-        elif any(s.status != "ok" for s in self.stages) or not all(self.cleanup.values()):
+        elif status == "ok" and not all(self.cleanup.values()):
             status = "partial"
 
         data = asdict(self)
@@ -132,6 +145,9 @@ class RunReport:
             f"Created: {self.created_utc}",
             "Stages: " + ", ".join(f"{s.name}={s.status}" for s in self.stages),
         ]
+        timings = [f"{s.name}={s.elapsed_ms}ms" for s in self.stages if s.elapsed_ms is not None]
+        if timings:
+            header.append("Elapsed: " + ", ".join(timings))
         if self.cleanup:
             header.extend([
                 "Cleanup: " + ", ".join(f"{k}={v}" for k, v in self.cleanup.items()),

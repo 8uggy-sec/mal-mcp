@@ -36,7 +36,8 @@ from ..security import (
     validate_output_path,
     wrap_untrusted_data,
 )
-from .network import is_public_ioc_ip
+from .formats import SCRIPT_EXTENSIONS, is_probably_text
+from .indicators import analyze_strings, defang_text as _defang_text, extract_capa_ttps
 from .static import (
     capa_analyze,
     die_analyze,
@@ -60,63 +61,12 @@ MAX_FETCH_ATTEMPTS = 10
 DEFAULT_FETCH_BYTES = 16 * 1024 * 1024
 MAX_FETCH_BYTES = 64 * 1024 * 1024
 MAX_REDIRECTS = 3
-MAX_URLS_PER_STAGE = 100
 MAX_URL_LENGTH = 2048
 
 _DISABLED_FETCH_MESSAGE = (
     f"Error: Refused. Feature '{FETCH_FEATURE}' is disabled by default for security.\n"
     f"To enable this capability in your Flare-VM sandbox, set environment variable {FETCH_FEATURE}=1."
 )
-
-_SCHEMA_DOMAINS = (
-    "schemas.microsoft.com",
-    "schemas.openxmlformats.org",
-    "www.w3.org",
-    "tempuri.org",
-    "purl.org",
-    "xml.org",
-    "xmlsoap.org",
-    "oasis-open.org",
-)
-
-_TLD_PATTERN = r"(?:com|net|org|io|ru|cn|xyz|top|info|biz|me|online|site|cc|tk|to|pw|su|onion|co|uk|de|fr|jp|br|us|gov|edu|app|dev)"
-_URL_RE = re.compile(r"https?://[^\s\"'<>\\]+", re.IGNORECASE)
-_DOMAIN_RE = re.compile(
-    rf"\b(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{{0,61}}[a-zA-Z0-9])?\.)+{_TLD_PATTERN}\b",
-    re.IGNORECASE,
-)
-_IPV4_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\b")
-_PDB_RE = re.compile(r"[a-zA-Z]:\\[^\x00-\x1f<>\":|?*]+\.pdb", re.IGNORECASE)
-_FILE_PATH_RE = re.compile(
-    r"(?:[a-zA-Z]:\\|%[a-zA-Z_]+%\\)(?:Users|ProgramData|Windows|temp|Documents|Downloads|AppData|Local|Roaming)"
-    r"\\[^\x00-\x1f<>\":|?* ]+\.(?:exe|dll|dat|bin|bat|cmd|vbs|ps1|tmp|txt|ico|png|jpg|sys|js|hta|zip)",
-    re.IGNORECASE,
-)
-_REG_KEY_RE = re.compile(
-    r"(?i)\b(?:HKLM|HKCU|HKCR|HKU|HKEY_LOCAL_MACHINE|HKEY_CURRENT_USER|HKEY_CLASSES_ROOT|HKEY_USERS)"
-    r"\\[^\s\"'<>]{3,220}"
-)
-
-_COMMAND_TRIGGERS = (
-    "cmd.exe", "powershell", "ping ", "del /", "reg add", "net user", "net localgroup",
-    "wscript", "cscript", "bitsadmin", "certutil", "vssadmin", "schtasks", "sc.exe",
-    "rundll32", "regsvr32", "mshta", "curl ", "wget ",
-)
-
-_SCRIPT_EXTENSIONS = {
-    ".ps1": "script:ps1",
-    ".psm1": "script:ps1",
-    ".bat": "script:bat",
-    ".cmd": "script:bat",
-    ".vbs": "script:vbs",
-    ".vbe": "script:vbs",
-    ".js": "script:js",
-    ".jse": "script:js",
-    ".hta": "script:hta",
-    ".wsf": "script:wsf",
-    ".sh": "script:sh",
-    ".py": "script:python",
-}
 
 _DOWNLOAD_TOKENS = (
     "urldownloadtofile", "internetopenurl", "internetreadfile", "internetopen",
@@ -163,19 +113,6 @@ class _FetchError(Exception):
 
 class _FetchRefusal(_FetchError):
     """Raised when a URL fails a security validation rule."""
-
-
-def _defang_text(text: str) -> str:
-    """Defang URLs, domains, and IPv4 addresses for reporting."""
-    text = re.sub(r"https?://", lambda m: m.group(0).replace("http", "hxxp"), text)
-    text = re.sub(r"\b(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})\b", r"\1.\2.\3[.]\4", text)
-    text = re.sub(
-        rf"\b(?:[a-zA-Z0-9-]+\.)+{_TLD_PATTERN}\b",
-        lambda match: match.group(0).replace(".", "[.]"),
-        text,
-        flags=re.IGNORECASE,
-    )
-    return text
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -293,18 +230,6 @@ def _parse_pe_at(data: bytes, offset: int) -> Optional[dict[str, Any]]:
     }
 
 
-def _is_probably_text(data: bytes) -> bool:
-    sample = data[:8192]
-    if not sample:
-        return False
-    if sample.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return True
-    if b"\x00" in sample:
-        return False
-    printable = sum(1 for byte in sample if byte in (9, 10, 13) or 0x20 <= byte <= 0x7E)
-    return printable / len(sample) >= 0.85
-
-
 def _detect_file_type(data: bytes, name: str = "") -> str:
     """Classify a blob using bounded magic/content checks; no execution."""
     if data.startswith(b"MZ"):
@@ -328,8 +253,8 @@ def _detect_file_type(data: bytes, name: str = "") -> str:
         return "elf"
 
     suffix = Path(name).suffix.lower() if name else ""
-    script_type = _SCRIPT_EXTENSIONS.get(suffix)
-    if _is_probably_text(data):
+    script_type = SCRIPT_EXTENSIONS.get(suffix)
+    if is_probably_text(data):
         preview = data[:8192]
         try:
             text = preview.decode("utf-8-sig")
@@ -379,79 +304,6 @@ def _extract_ascii_utf16_strings(data: bytes, min_length: int = 5) -> tuple[str,
                 truncated = True
                 break
     return "\n".join(strings), truncated
-
-
-def _analyze_strings_for_iocs(strings_text: str) -> dict[str, Any]:
-    """Extract candidate network and host indicators from static strings."""
-    raw_urls: set[str] = set()
-    for match in _URL_RE.finditer(strings_text):
-        url = match.group(0).rstrip(".,;:)]}>\"'")
-        if not url or any(domain in url.lower() for domain in _SCHEMA_DOMAINS):
-            continue
-        raw_urls.add(url)
-
-    domains: set[str] = set()
-    for url in raw_urls:
-        try:
-            host = urlsplit(url).hostname
-        except ValueError:
-            host = None
-        if host and not host.replace(".", "").isdigit():
-            host = host.lower().rstrip(".")
-            if host and not any(host == domain or host.endswith(f".{domain}") for domain in _SCHEMA_DOMAINS):
-                domains.add(host)
-    for match in _DOMAIN_RE.finditer(strings_text):
-        domain = match.group(0).lower().rstrip(".")
-        if any(domain == excluded or domain.endswith(f".{excluded}") for excluded in _SCHEMA_DOMAINS):
-            continue
-        domains.add(domain)
-
-    ips: set[str] = set()
-    for match in _IPV4_RE.finditer(strings_text):
-        if is_public_ioc_ip(match.group(0)):
-            ips.add(match.group(0))
-
-    pdb_paths: set[str] = set()
-    for match in _PDB_RE.finditer(strings_text):
-        pdb_paths.add(match.group(0)[:260])
-
-    commands: set[str] = set()
-    for line in strings_text.splitlines():
-        cleaned = line.strip()
-        if len(cleaned) < 8 or len(cleaned) > 300:
-            continue
-        lower = cleaned.lower()
-        if any(trigger in lower for trigger in _COMMAND_TRIGGERS):
-            commands.add(cleaned)
-        if len(commands) >= 75:
-            break
-
-    file_paths: set[str] = set()
-    for match in _FILE_PATH_RE.finditer(strings_text):
-        file_paths.add(match.group(0))
-        if len(file_paths) >= 75:
-            break
-
-    registry_keys: set[str] = set()
-    for match in _REG_KEY_RE.finditer(strings_text):
-        registry_keys.add(match.group(0)[:240])
-        if len(registry_keys) >= 75:
-            break
-
-    def _bounded(values: set[str], limit: int = 75) -> list[str]:
-        return sorted(values)[:limit]
-
-    raw_url_list = _bounded(raw_urls, MAX_URLS_PER_STAGE)
-    iocs = {
-        "urls": [_defang_text(item) for item in raw_url_list],
-        "domains": [_defang_text(item) for item in _bounded(domains)],
-        "ipv4": [_defang_text(item) for item in _bounded(ips)],
-        "pdb_paths": _bounded(pdb_paths, 30),
-        "commands": [_defang_text(item) for item in _bounded(commands)],
-        "file_paths": _bounded(file_paths),
-        "registry_keys": _bounded(registry_keys),
-    }
-    return {"iocs": iocs, "raw_urls": raw_url_list}
 
 
 def _merge_provenance(artifact: dict[str, Any], entry: dict[str, Any]) -> None:
@@ -784,7 +636,7 @@ def extract_stage_candidates_structured(
     strings_text, strings_truncated = _extract_ascii_utf16_strings(scan_data)
     if strings_truncated:
         ctx.notes.append("Static strings extraction was bounded; review the saved evidence before assuming completeness.")
-    ioc_result = _analyze_strings_for_iocs(strings_text)
+    ioc_result = analyze_strings(strings_text)
 
     occupied_ranges: list[tuple[int, int]] = []
     root_is_zip = file_type == "zip"
@@ -1302,24 +1154,6 @@ def _parse_signature(text: str) -> dict[str, Any]:
     }
 
 
-def _extract_capa_ttps(text: str) -> list[str]:
-    ttps: list[str] = []
-    for line in text.splitlines():
-        cleaned = line.strip()
-        if not cleaned or cleaned.startswith(("=== BEGIN", "=== END", "[Metadata")):
-            continue
-        if not any(marker in cleaned for marker in ("ATT&CK", "MBC", "[T", "[B", "[E", "[C")):
-            continue
-        if not re.search(r"\[(?:T\d{4}(?:\.\d{3})?|[A-Z]\d{4}(?:\.\d+)?|[A-Z]\d{3,4}(?:\.\d+)?)\]", cleaned):
-            continue
-        normalized = re.sub(r"\s+", " ", cleaned).strip(" ?")
-        if normalized and not set(normalized) <= {"?", "=", "-", " "} and normalized not in ttps:
-            ttps.append(normalized)
-        if len(ttps) >= 60:
-            break
-    return ttps
-
-
 def _merge_iocs(target: dict[str, list[str]], addition: dict[str, list[str]]) -> None:
     for key, values in addition.items():
         existing = target.setdefault(key, [])
@@ -1510,17 +1344,19 @@ async def multistage_static_triage(
             pe_res = await _run_stage_tool("PE", pe_info, str(resolved_candidate))
             entropy_res = await _run_stage_tool("Entropy", entropy_analysis, str(resolved_candidate))
             capa_res = await _run_stage_tool("CAPA", capa_analyze, str(resolved_candidate))
-            floss_res = await _run_stage_tool("FLOSS", floss_extract_strings, str(resolved_candidate), min_length=6)
+            floss_res = await _run_stage_tool(
+                "FLOSS", floss_extract_strings, str(resolved_candidate), min_length=6, strings_only=True,
+            )
             tool_outputs.update({
                 "Signature": sig_res, "PE": pe_res, "Entropy": entropy_res,
                 "CAPA": capa_res, "FLOSS": floss_res,
             })
-            signature = _parse_signature(sig_res["output"])
+            signature = _parse_signature(sig_res["output"] if sig_res["status"] == "ok" else "")
             signature["tool_status"] = sig_res["status"]
-            capa_text = capa_res["output"]
+            capa_text = capa_res["output"] if capa_res["status"] == "ok" else ""
             floss_text = floss_res["output"] if floss_res["status"] == "ok" else ""
             if floss_text:
-                floss_iocs = _analyze_strings_for_iocs(floss_text)
+                floss_iocs = analyze_strings(floss_text)
                 _merge_iocs(extraction["iocs"], floss_iocs["iocs"])
                 for raw_url in floss_iocs["raw_urls"]:
                     if raw_url not in extraction["raw_urls"]:
@@ -1564,7 +1400,7 @@ async def multistage_static_triage(
         else:
             stage_status = "ok"
         behavior = _heuristic_behavior(search_text, extraction["iocs"], extraction["artifacts"], capa_text)
-        behavior["capa_ttps"] = _extract_capa_ttps(capa_text) if is_pe else []
+        behavior["capa_ttps"] = extract_capa_ttps(capa_text) if is_pe else []
         behavior["capa_status"] = tool_outputs["CAPA"]["status"]
         stage_provenance: list[dict[str, Any]] = []
         for provenance in item["provenances"]:

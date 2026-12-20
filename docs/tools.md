@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Usage](usage.md) · [Client setup](configuration.md) · [Prompts](../examples/sample-prompts.md)
 
-The server registers 53 tools. Clients can expose a smaller selection. The [server definitions](../server.py) specify the arguments and feature gates. For exact input schemas, inspect the [manifest](../lhm.plugin.json) or request the tool list from your installed version.
+The full server registers 54 tools. The [static-only profile](configuration.md#static-only-source-profile) registers 15 and narrows several input schemas. Clients can expose a smaller selection. The [server definitions](../server.py) specify the arguments and feature gates. Request the tool list from your running server to verify its exact schemas.
 
 - **Dynamic** requires `MAL_MCP_ENABLE_DYNAMIC`.
 - **Shell** requires `MAL_MCP_ENABLE_SHELL`.
@@ -28,7 +28,8 @@ For the first run, use `get_file_hash` and `triage_full` with the [Notepad examp
 | --- | --- | --- |
 | `die_analyze` | — | Identify likely compilers and packers with Detect It Easy. |
 | `floss_extract_strings` | — | Extract strings with FLOSS. Decoded string emulation is off by default. |
-| `capa_analyze` | — | Identify potential capabilities from static code features. |
+| `vbs_analyze` | ? | Analyze text VBScript with optional oletools for suspicious keywords and candidate indicators. |
+| `capa_analyze` | — | Identify capabilities in supported binaries. For [text scripts](usage.md#review-a-text-script), use `generate_ioc_report`. |
 | `yara_scan` | — | Scan one file with the selected or bundled rules. |
 | `strings_extract` | — | Extract printable strings with Sysinternals Strings. |
 | `sigcheck_analyze` | — | Inspect file signatures, publisher and version information. |
@@ -52,9 +53,9 @@ For the first run, use `get_file_hash` and `triage_full` with the [Notepad examp
 | Tool | Gate | Purpose |
 | --- | --- | --- |
 | `network_connections_list` | — | List current host sockets and owning processes. |
-| `monitor_network` | — | Observe new TCP connections and DNS cache entries over a time window. |
-| `wireshark_capture` | Dynamic | Record host packets with TShark for a specified duration. |
-| `pcap_analyze` | — | Summarize an existing capture under the output root using TShark. |
+| `monitor_network` | — | Sample TCP/UDP socket states and compare the host DNS cache before and after the window. |
+| `wireshark_capture` | Dynamic | Record host packets with TShark to an unused path. Verify a frame is readable. |
+| `pcap_analyze` | — | [Review an offline capture](usage.md#review-a-saved-capture) under the output root. Report DNS, HTTP, TLS SNI and destinations with frame references. |
 
 ## Memory and file artifacts
 
@@ -88,7 +89,7 @@ For the first run, use `get_file_hash` and `triage_full` with the [Notepad examp
 
 | Tool | Gate | Purpose |
 | --- | --- | --- |
-| `triage_full` | — | Run eight static checks and save JSON and text reports. |
+| `triage_full` | — | Save JSON and text reports. Run eight checks on PE files and include printable strings for text scripts. |
 | `execute_with_monitoring` | Dynamic | Run a target under process supervision and collect ProcMon evidence. |
 | `behavioral_full` | Dynamic | Add snapshots and a memory check to monitored execution. |
 | `autoruns_analyze` | — | Summarize startup entries reported by Sysinternals Autoruns. |

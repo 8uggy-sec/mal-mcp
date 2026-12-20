@@ -18,7 +18,7 @@
 <p align="center">
   <a href="#quickstart"><strong>Quickstart</strong></a> ·
   <a href="docs/configuration.md">Clients</a> ·
-  <a href="docs/tools.md">53 tools</a> ·
+  <a href="docs/tools.md">54 tools</a> ·
   <a href="examples/sample-prompts.md">Prompts</a> ·
   <a href="docs/troubleshooting.md">Help</a>
 </p>
@@ -86,11 +86,14 @@ FLOSS found `OpenClipboard` in the demo. A text editor uses the clipboard for pa
 | [Static triage](docs/usage.md#3-run-static-triage) | Hashes, signatures, PE headers, compiler hints, entropy, capa, FLOSS and YARA. |
 | [Multi-stage](docs/usage.md#multi-stage-reports) | Embedded files, links between stages and any files left unanalyzed. |
 | [Indicators](examples/sample-prompts.md#create-a-standalone-ioc-report) | Defanged URLs, domains and IP addresses found in a file. |
+| [Network traffic](docs/usage.md#review-a-saved-capture) | DNS, HTTP, TLS server names and destinations with frame numbers from a saved capture. |
 | [Behavior](docs/usage.md#review-an-existing-behavioral-report) | Process activity, system changes and cleanup status from an authorized run. |
 
-See [all 53 tools](docs/tools.md) for memory analysis, network evidence, debugger integrations and reporting.
+See [all 54 tools](docs/tools.md) for memory analysis, network evidence, debugger integrations and reporting.
 
 ## Safety
+
+For file and packet review, the [static-only source profile](docs/configuration.md#static-only-source-profile) exposes 15 tools over stdio. Verify the profile with `--static-only --status` before connecting. The pinned uvx revision above predates this option.
 
 Analyze only authorized files in a disposable VM. Live execution, shell access and external stage retrieval are [disabled by default](docs/configuration.md#paths-and-feature-gates). An `ok` result means a check completed. It does not establish file safety.
 

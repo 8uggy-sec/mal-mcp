@@ -6,6 +6,45 @@ Choose the section for your client. The examples use the [source installation](i
 
 Keep one `mal-mcp` entry per client. Merge it into any existing server list, preserving other servers and settings. Restart the client after editing. The examples set the execution, shell and HTTP event-stream flags to zero explicitly because the server also checks Windows user environment settings when a flag is absent.
 
+## Static-only source profile
+
+For local file triage and [offline packet review](usage.md#review-a-saved-capture), start with the [source installation](installation.md#install-from-source). From the checkout, run both checks in PowerShell.
+
+```powershell
+.\.venv\Scripts\mal-mcp.exe --status
+.\.venv\Scripts\mal-mcp.exe --static-only --status
+```
+
+The second check must show `profile=static-only`, `transport=stdio`, **15 tools** and all four feature flags disabled. The first shows what a normal launch inherits in that shell. Both commands exit after printing the configuration and locating external executables. They do not run the analyzers. Older builds, including the pinned uvx example below, may ignore an unknown option. Verify the profile line before relying on it.
+
+For a Codex source install, use the following block. Keep `--status` out of the client arguments. Other clients can pass the same `--static-only` argument to the source executable.
+
+```toml
+[mcp_servers.mal-mcp]
+command = 'C:\Tools\mal-mcp\.venv\Scripts\mal-mcp.exe'
+args = ["--static-only"]
+startup_timeout_sec = 120
+tool_timeout_sec = 600
+
+[mcp_servers.mal-mcp.env]
+MAL_MCP_ENABLE_DYNAMIC = "0"
+MAL_MCP_ENABLE_SHELL = "0"
+MAL_MCP_ENABLE_STAGE_FETCH = "0"
+MAL_MCP_ENABLE_SSE = "0"
+MAL_MCP_SAMPLE_ROOT = 'C:\Samples'
+MAL_MCP_OUTPUT_ROOT = 'C:\temp\mal_mcp'
+```
+
+The server registers only the following tools in this profile.
+
+- File checks include `get_file_hash`, `pe_info`, `entropy_analysis`, `sigcheck_analyze`, `die_analyze`, `strings_extract`, `floss_extract_strings`, `capa_analyze`, `vbs_analyze` and `yara_scan`.
+- Reports and stage analysis include `triage_full`, `generate_ioc_report`, `extract_stage_candidates` and `multistage_static_triage`.
+- `pcap_analyze` reads an existing capture under the output root.
+
+This profile forces the four gates off inside the server process, including when Windows user settings enable them. The server chooses YARA rules and report locations. It omits shell access, host inventories, live traffic collection, sample execution, stage downloads and SSE. Use `--status` in place of `check_flarevm_status` for the first step of the walkthrough.
+
+External parsers still run with the server's Windows permissions and can write evidence. Keep the VM isolated and restrict the input and output directories. This profile does not configure the VM firewall.
+
 ## Codex
 
 Edit `%USERPROFILE%\.codex\config.toml`. Use this block for the source install or apply the [uvx changes below](#using-uvx). Single-quoted TOML paths preserve Windows backslashes.
@@ -26,7 +65,7 @@ MAL_MCP_SAMPLE_ROOT = 'C:\Samples'
 MAL_MCP_OUTPUT_ROOT = 'C:\temp\mal_mcp'
 ```
 
-Run `codex mcp get mal-mcp` in PowerShell to check the registered command. In a new Codex session use `/mcp`, then ask for a hash. The seven allowed tools cover the [sample prompts](../examples/sample-prompts.md). The server itself registers 53 tools. Adjust the allowlist deliberately if you need other capabilities.
+Run `codex mcp get mal-mcp` in PowerShell to check the registered command. In a new Codex session use `/mcp`, then ask for a hash. The seven allowed tools cover the [sample prompts](../examples/sample-prompts.md). The server itself registers 54 tools. Adjust the allowlist deliberately if you need other capabilities.
 
 The 600-second per-call timeout gives full triage more time than the [Codex default](https://developers.openai.com/codex/mcp/). It does not extend deadlines inside individual tools.
 
@@ -130,12 +169,16 @@ args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641
 | `MAL_MCP_SAMPLE_ROOT` | `C:\Samples` | Root for input files. Selected static checks also accept artifacts under the output root. |
 | `MAL_MCP_OUTPUT_ROOT` | `C:\temp\mal_mcp` | Root for reports and generated files. Supply matching paths for tools that have fixed default output arguments. |
 | `MAL_MCP_YARA_RULES` | Unset | Local rule file or directory for the YARA stage. |
+| `MAL_MCP_CAPA_TIMEOUT` | `300` | Seconds for one capa invocation. |
+| `MAL_MCP_FLOSS_TIMEOUT` | `60` or `300` with decoded emulation | Seconds for one FLOSS invocation. An override applies to both modes. |
 | `MAL_MCP_ENABLE_DYNAMIC` | `0` | Gates live playbooks and selected monitoring, memory and debugger tools. |
 | `MAL_MCP_ENABLE_SHELL` | `0` | Gates the PowerShell and CMD tools separately. |
 | `MAL_MCP_ENABLE_STAGE_FETCH` | `0` | Gates guarded HTTPS retrieval of candidate stages for static analysis. Fetched artifacts are never executed. |
 | `MAL_MCP_ENABLE_SSE` | `0` | Gates the optional SSE transport. These examples use stdio. |
 
-A feature gate applies only to the marked tools in the [reference](tools.md). Even with these flags at zero, other tools can read host information or write files. Restrict client permissions too. Only consider live analysis with explicit authorization in a disposable, isolated VM. Keep shell access disabled for the walkthrough.
+The source version accepts integer timeouts from 1 to 1800 seconds. Static checks run sequentially. Allow time for the combined checks and report export in your client's per-call timeout. Check stage timings before increasing a limit.
+
+In the full profile, a feature gate applies only to the marked tools in the [reference](tools.md). Even with these flags at zero, other tools can read host information or write files. Restrict client permissions too. Only consider live analysis with explicit authorization in a disposable, isolated VM. Keep shell access disabled for the walkthrough.
 
 ## YARA rules
 

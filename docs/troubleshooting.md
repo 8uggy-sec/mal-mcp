@@ -26,7 +26,7 @@ If you need a graphical connection test without an LLM, use the [MCP Inspector](
 
 ## I only see seven tools
 
-The [Codex configuration](configuration.md#codex) deliberately allows seven of the 53 registered tools. Other clients may have their own permission controls. A listed tool can also be gated at call time. Check the [reference](tools.md). A refusal from a disabled feature is expected for a gated call.
+The [Codex configuration](configuration.md#codex) deliberately allows seven of the 54 registered tools. Other clients may have their own permission controls. A listed tool can also be gated at call time. Check the [reference](tools.md). A refusal from a disabled feature is expected for a gated call.
 
 ## The file is missing or access was refused
 
@@ -39,11 +39,21 @@ Get-FileHash -LiteralPath 'C:\Samples\notepad-demo.exe' -Algorithm SHA256
 
 If the demo copy already exists, verify its hash or choose a new filename and update the prompt. The walkthrough refuses to overwrite existing files.
 
+## capa rejects a VBScript file
+
+[capa's supported inputs](https://github.com/mandiant/capa#readme) exclude raw VBScript source. An older server may report exit code 16 for an unsupported format. Increasing the timeout will not add script support. Reconnect to the updated local server and use [script triage](usage.md#review-a-text-script). For a recognized text script, the capa stage will show `not_applicable`.
+
 ## A hash works but full triage times out
 
 - If startup fails, preinstall the pinned package or check the executable path.
 - If the session connects but `triage_full` times out, check the client tool timeout. Codex uses seconds. OpenCode V2 uses milliseconds. The [examples](configuration.md) allow ten minutes per call.
-- If an individual stage reports an error, inspect its output. Increasing the client's timeout does not change an external tool's own time limit.
+- If one stage reports `timeout`, inspect its output and `elapsed_ms`. The source version accepts [capa and FLOSS timeouts](configuration.md#paths-and-feature-gates) independently of the client. Restart the server after editing its configuration.
+
+## A capture is empty or incomplete
+
+Check `--static-only --status` for TShark. Confirm that `pcap_analyze` received an existing file under the output root. A missing file, unreadable packet stream and a valid capture without matching DNS or HTTP traffic have different meanings. Read the status and frame count first.
+
+For an authorized live capture in the full profile, use a fresh destination each time. Review the original file separately when verification fails. Keep partial data separate from completed recordings.
 
 ## A report says partial or unavailable
 
