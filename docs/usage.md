@@ -14,7 +14,7 @@ The check reports available programs. It cannot guarantee that each program will
 
 ## 2. Check file identity
 
-Skip the copy if you already prepared it in the [quickstart](../README.md#quickstart). In PowerShell, create a fresh copy of Notepad.
+In PowerShell, create a fresh copy of Notepad. If you already have a verified demo copy, skip the copy step and compare its SHA-256.
 
 ```powershell
 $folder = 'C:\Samples'
@@ -66,7 +66,7 @@ Open the **Saved** paths returned by the tool. Each run uses a different directo
 - [report.txt example](../examples/static-analysis-report.txt) shows what to read first.
 - [report.json example](../examples/static-analysis-report.json) preserves the programmatic fields. Each stage has `name`, `scope`, `status` and `output`.
 
-Both examples are excerpts of one real run. The file path was normalized, long output shortened and wrapper metadata omitted. The README image is a visual summary of those excerpts. The server writes text and JSON.
+Both examples are excerpts of one real run. The file path was normalized, long output shortened and wrapper metadata omitted. The [visual summary](screenshots/notepad-triage.png) shows the same excerpts. The server writes text and JSON.
 
 | Stage status | What to do |
 | --- | --- |
@@ -86,6 +86,13 @@ $report.stages | Where-Object status -ne 'ok' | Select-Object name, output
 ```
 
 Check that both files were written. The client preview may report a write failure even if a saved file shows successful analysis. A standalone tool using the evidence wrapper may save a longer result under `evidence\<id>.txt`. Use the path the tool returned.
+
+## Multi-stage reports
+
+`multistage_static_triage` saves `report.json` and `report.md`. Review `gaps` in JSON or **Unresolved Gaps and Notes** in Markdown. Two conditions can make the result `partial` even when the individual checks completed.
+
+- If the 50-stage limit leaves work in the queue, the report counts the unique candidates left unanalyzed. The initial file counts toward the limit. Duplicate files share a stage and retain their parent links.
+- If saving `evidence.txt` fails, the affected stage is `partial` and its `evidence_path` is empty. The gap identifies the stage and the error type.
 
 ## Review an existing behavioral report
 

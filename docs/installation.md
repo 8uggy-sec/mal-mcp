@@ -57,10 +57,10 @@ This runs the same Git revision as the [LobeHub manifest](../lhm.plugin.json). I
 
 ```powershell
 uvx --version
-uvx --from git+https://github.com/8uggy-sec/mal-mcp.git@8a6ee394e8ff3af1abe5746a61cff455506f279a mal-mcp --check
+uvx --from git+https://github.com/8uggy-sec/mal-mcp.git@e44758955abe26364686b1688bee98a961a6fc7b mal-mcp --check
 ```
 
-Use the [Codex quickstart](../README.md#quickstart) or the [stdio settings](configuration.md#using-uvx). A pinned install stays on that revision even when you update a local clone. To upgrade, review the new revision and change the commit in the client's arguments.
+Follow the [uvx settings for your client](configuration.md#using-uvx). A pinned install stays on that revision even when you update a local clone. To upgrade, review the new revision and change the commit in the client's arguments.
 
 ## Optional checks for contributors
 

@@ -26,7 +26,7 @@ If you need a graphical connection test without an LLM, use the [MCP Inspector](
 
 ## I only see seven tools
 
-The [Codex quickstart](../README.md#quickstart) deliberately allows seven of the 53 registered tools. Other clients may have their own permission controls. A listed tool can also be gated at call time. Check the [reference](tools.md). A refusal from a disabled feature is expected for a gated call.
+The [Codex configuration](configuration.md#codex) deliberately allows seven of the 53 registered tools. Other clients may have their own permission controls. A listed tool can also be gated at call time. Check the [reference](tools.md). A refusal from a disabled feature is expected for a gated call.
 
 ## The file is missing or access was refused
 

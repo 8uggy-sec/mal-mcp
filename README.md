@@ -14,6 +14,8 @@
 
 `mal-mcp` connects Model Context Protocol (MCP) clients to 53 malware analysis tools in a Windows FLARE-VM. Analysts can triage files, monitor sample behavior, scan memory for signs of injection, and use debuggers and analysis playbooks. All tools run locally without a Kali host, WinRM configuration, or SMB shares.
 
+[Installation](docs/installation.md) · [Client setup](docs/configuration.md) · [First analysis](docs/usage.md) · [Sample prompts](examples/sample-prompts.md) · [Tool reference](docs/tools.md) · [Troubleshooting](docs/troubleshooting.md)
+
 ---
 
 ## Tool Categories
@@ -89,6 +91,8 @@
 
 ## Installation & Quickstart
 
+Choose [uvx](#run-with-uvx) or [install from source](#install-from-source), then [connect your client](docs/configuration.md). Try the [Notepad walkthrough](docs/usage.md) to verify a file hash and read a static report. You can also preview the [results](docs/screenshots/notepad-triage.png), [text report](examples/static-analysis-report.txt) or [JSON report](examples/static-analysis-report.json).
+
 ### Run with uvx
 
 On a Windows FLARE-VM with Git, Python 3.10+ and uv installed, use the following stdio configuration. The first launch downloads and builds a pinned revision. The same command is in the [LobeHub manifest](lhm.plugin.json).
@@ -100,9 +104,15 @@ On a Windows FLARE-VM with Git, Python 3.10+ and uv installed, use the following
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/8uggy-sec/mal-mcp.git@8a6ee394e8ff3af1abe5746a61cff455506f279a",
+        "git+https://github.com/8uggy-sec/mal-mcp.git@e44758955abe26364686b1688bee98a961a6fc7b",
         "mal-mcp"
-      ]
+      ],
+      "env": {
+        "MAL_MCP_ENABLE_DYNAMIC": "0",
+        "MAL_MCP_ENABLE_SHELL": "0",
+        "MAL_MCP_ENABLE_STAGE_FETCH": "0",
+        "MAL_MCP_ENABLE_SSE": "0"
+      }
     }
   }
 }
@@ -166,6 +176,8 @@ Add to your `claude_desktop_config.json`:
 ---
 
 ## Reading an analysis report
+
+For `multistage_static_triage`, open `report.json` or `report.md` and check the [coverage gaps](docs/usage.md#multi-stage-reports) before interpreting the stage graph.
 
 `triage_full`, `execute_with_monitoring`, and `behavioral_full` write `report.json` and `report.txt` in a unique `runs/<id>` directory under `MAL_MCP_OUTPUT_ROOT`. The MCP response lists saved paths and a preview of each stage. Each JSON stage has a name, scope, status and redacted output. Check the stage list and cleanup fields before interpreting results.
 

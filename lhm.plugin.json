@@ -1892,7 +1892,7 @@
         "command": "uvx",
         "args": [
           "--from",
-          "git+https://github.com/8uggy-sec/mal-mcp.git@8a6ee394e8ff3af1abe5746a61cff455506f279a",
+          "git+https://github.com/8uggy-sec/mal-mcp.git@e44758955abe26364686b1688bee98a961a6fc7b",
           "mal-mcp"
         ]
       },

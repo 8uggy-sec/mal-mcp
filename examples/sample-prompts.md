@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Walkthrough](../docs/usage.md) · [Example text](static-analysis-report.txt) · [Example JSON](static-analysis-report.json)
 
-Use one prompt at a time. The file prompts assume you prepared `C:\Samples\notepad-demo.exe` in the [quickstart](../README.md#quickstart). Keep the client in the same VM. Review each proposed tool call before approval.
+Use one prompt at a time. The file prompts assume you prepared `C:\Samples\notepad-demo.exe` in the [Notepad walkthrough](../docs/usage.md#2-check-file-identity). Keep the client in the same VM. Review each proposed tool call before approval.
 
 ### Check the lab
 

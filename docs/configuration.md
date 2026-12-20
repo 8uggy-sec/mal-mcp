@@ -8,7 +8,7 @@ Keep one `mal-mcp` entry per client. Merge it into any existing server list, pre
 
 ## Codex
 
-Edit `%USERPROFILE%\.codex\config.toml`. Use this block for the source install or the [README block](../README.md#quickstart) for uvx. Single-quoted TOML paths preserve Windows backslashes.
+Edit `%USERPROFILE%\.codex\config.toml`. Use this block for the source install or apply the [uvx changes below](#using-uvx). Single-quoted TOML paths preserve Windows backslashes.
 
 ```toml
 [mcp_servers.mal-mcp]
@@ -110,13 +110,18 @@ Use this command and argument list instead of the virtual environment executable
   "command": "uvx",
   "args": [
     "--from",
-    "git+https://github.com/8uggy-sec/mal-mcp.git@8a6ee394e8ff3af1abe5746a61cff455506f279a",
+    "git+https://github.com/8uggy-sec/mal-mcp.git@e44758955abe26364686b1688bee98a961a6fc7b",
     "mal-mcp"
   ]
 }
 ```
 
-For Claude Desktop or Cursor, replace only `command` and `args` in the server object. In OpenCode, use a single array containing `"uvx"` followed by the three arguments. Codex users can copy the complete [quickstart](../README.md#quickstart).
+For Claude Desktop or Cursor, replace only `command` and `args` in the server object. In OpenCode, use a single array containing `"uvx"` followed by the three arguments. For Codex, replace the `command` line in the [Codex example](#codex) with these two lines. Keep the timeouts, tool list and environment table.
+
+```toml
+command = "uvx"
+args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@e44758955abe26364686b1688bee98a961a6fc7b", "mal-mcp"]
+```
 
 ## Paths and feature gates
 
