@@ -1419,7 +1419,6 @@ async def multistage_static_triage(
     all_urls: set[str] = set()
     fetched_ok_urls: set[str] = set()
     fetch_gap_noted = False
-    stage_cap_noted = False
     queue: deque[dict[str, Any]] = deque([{
         "path": str(root_path),
         "depth": 0,
@@ -1447,19 +1446,21 @@ async def multistage_static_triage(
         if parent_id not in child_stage["parent_ids"]:
             child_stage["parent_ids"].append(parent_id)
 
+    def _link_duplicate(item: dict[str, Any], existing: dict[str, Any]) -> None:
+        _link(item.get("parent_id"), existing, item["provenances"])
+        attempt = item.get("fetch_attempt")
+        if attempt is not None:
+            attempt["stage_id"] = existing["stage_id"]
+            attempt["duplicate_of"] = existing["stage_id"]
+
     def _queue_candidate(parent_stage: dict[str, Any], artifact: dict[str, Any], depth: int) -> None:
-        nonlocal stage_cap_noted
         if artifact["sha256"] == parent_stage["sha256"]:
             return
         if depth > max_depth:
             return
-        if len(stages) >= MAX_STAGE_ANALYSIS_STAGES and artifact["sha256"] not in stage_by_hash:
-            if not stage_cap_noted:
-                gaps.append(f"Stage analysis limit reached ({MAX_STAGE_ANALYSIS_STAGES}); additional candidates were not analyzed.")
-                stage_cap_noted = True
-            return
         queue.append({
             "path": artifact["path"],
+            "sha256": artifact["sha256"],
             "depth": depth,
             "parent_id": parent_stage["stage_id"],
             "provenances": [dict(provenance) for provenance in artifact["provenance"]],
@@ -1469,6 +1470,7 @@ async def multistage_static_triage(
     def _queue_fetched(parent_stage: dict[str, Any], fetched: dict[str, Any], provenance: dict[str, Any], depth: int) -> None:
         queue.append({
             "path": fetched["path"],
+            "sha256": fetched["sha256"],
             "depth": depth,
             "parent_id": parent_stage["stage_id"],
             "provenances": [provenance],
@@ -1490,12 +1492,7 @@ async def multistage_static_triage(
             continue
         source = extraction["source"]
         if source["sha256"] in stage_by_hash:
-            existing = stage_by_hash[source["sha256"]]
-            _link(item.get("parent_id"), existing, item["provenances"])
-            attempt = item.get("fetch_attempt")
-            if attempt is not None:
-                attempt["stage_id"] = existing["stage_id"]
-                attempt["duplicate_of"] = existing["stage_id"]
+            _link_duplicate(item, stage_by_hash[source["sha256"]])
             continue
 
         stage_id = f"S{len(stages) + 1:03d}"
@@ -1624,7 +1621,10 @@ async def multistage_static_triage(
                 stream.write(evidence_text)
             stage["evidence_path"] = str(evidence_path)
         except (OSError, ValueError, RuntimeError) as exc:
-            stage["notes"].append(f"Could not save stage evidence: {type(exc).__name__}")
+            message = f"Could not save stage evidence: {type(exc).__name__}"
+            stage["status"] = "partial"
+            stage["notes"].append(message)
+            gaps.append(f"{stage_id}: {message}")
 
         raw_urls: list[str] = extraction.get("raw_urls", [])
         for raw_url in raw_urls:
@@ -1708,6 +1708,21 @@ async def multistage_static_triage(
                     f"max_depth={max_depth} reached at {stage_id}; "
                     f"{len(extraction['artifacts'])} extracted candidate(s) were not analyzed."
                 )
+
+    # At the limit, account for queued candidates without opening more files.
+    skipped_hashes: set[str] = set()
+    for pending in queue:
+        existing = stage_by_hash.get(pending["sha256"])
+        if existing is None:
+            skipped_hashes.add(pending["sha256"])
+        else:
+            _link_duplicate(pending, existing)
+    if skipped_hashes:
+        count = len(skipped_hashes)
+        gaps.append(
+            f"Stage analysis limit reached ({MAX_STAGE_ANALYSIS_STAGES}). "
+            f"Skipped {count} unique {'candidate' if count == 1 else 'candidates'}."
+        )
 
     # Any observed URL that was not retrieved is an unresolved gap.
     unretrieved_unattempted = sorted(

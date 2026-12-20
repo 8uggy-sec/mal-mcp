@@ -1,5 +1,6 @@
 """Exercise MCP discovery over stdio without invoking analysis tools."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -24,6 +25,12 @@ class TestDiscovery(unittest.IsolatedAsyncioTestCase):
 
                 tools = (await client.list_tools()).tools
                 self.assertEqual(len({tool.name for tool in tools}), 53)
+                manifest_path = Path(__file__).resolve().parents[1] / "lhm.plugin.json"
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                self.assertEqual(manifest["version"], info.version)
+                self.assertCountEqual(
+                    [tool.name for tool in tools], [entry["name"] for entry in manifest["tools"]]
+                )
 
                 prompts = (await client.list_prompts()).prompts
                 self.assertIn("review_evidence", {p.name for p in prompts})
