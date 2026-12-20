@@ -44,7 +44,7 @@ class NetworkEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.run_cmd.assert_awaited_once()
         cmd = self.run_cmd.await_args.args[0]
         self.assertIn("-n", cmd)
-        self.assertEqual(cmd[cmd.index("-r") + 1], str(self.path))
+        self.assertTrue(Path(cmd[cmd.index("-r") + 1]).samefile(self.path))
         self.assertNotIn("-i", cmd)
         self.assertNotIn("http.request.uri", cmd)
         self.assertNotIn("response", report)
