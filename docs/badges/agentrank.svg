@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="85" height="20" viewBox="0 0 85 20" role="img" aria-label="AgentRank">
+  <title>AgentRank</title>
+  <clipPath id="corners"><rect width="85" height="20" rx="3"/></clipPath>
+  <g clip-path="url(#corners)">
+    <rect width="85" height="20" fill="#0a0a0a"/>
+    <rect width="20" height="20" fill="#08150e"/>
+    <path fill="#20c55e" d="M4 12h3v4H4zm5-4h3v8h-3zm5-4h3v12h-3z"/>
+  </g>
+  <text x="52.5" y="14" fill="#29d86a" text-anchor="middle" font-family="Consolas, DejaVu Sans Mono, monospace" font-size="11" text-rendering="geometricPrecision">AgentRank</text>
+  <!-- Rank indicator with the green wordmark styling from https://agentrank-ai.com/og-image.png -->
+</svg>

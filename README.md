@@ -8,6 +8,11 @@
   <a href="https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776AB"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <br>
+  <a href="https://lobehub.com/mcp/8uggy-sec-mal-mcp"><img alt="LobeHub" src="docs/badges/lobehub.svg"></a>
+  <a href="https://bestmcp.it/security/mal-mcp/"><img alt="Best MCP" src="docs/badges/best-mcp.svg"></a>
+  <a href="https://glama.ai/mcp/servers/8uggy-sec/mal-mcp"><img alt="Glama" src="docs/badges/glama.svg"></a>
+  <a href="https://agentrank-ai.com/tool/8uggy-sec--mal-mcp/"><img alt="AgentRank" src="docs/badges/agentrank.svg"></a>
 </p>
 
 <p align="center">
@@ -99,5 +104,3 @@ This project is for authorized research, analysis and education. The [MIT licens
 </details>
 
 [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
-
-[LobeHub](https://lobehub.com/mcp/8uggy-sec-mal-mcp) · [Best MCP](https://bestmcp.it/security/mal-mcp/) · [Glama](https://glama.ai/mcp/servers/8uggy-sec/mal-mcp) · [AgentRank](https://agentrank-ai.com/tool/8uggy-sec--mal-mcp/)

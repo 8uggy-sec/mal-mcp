@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="77" height="20" viewBox="0 0 77 20" role="img" aria-label="Best MCP">
+  <title>Best MCP</title>
+  <clipPath id="corners"><rect width="77" height="20" rx="3"/></clipPath>
+  <g clip-path="url(#corners)">
+    <rect width="77" height="20" fill="#4f46e5"/>
+    <rect width="20" height="20" fill="#312e81"/>
+    <g transform="translate(-2, 0)"><path transform="translate(5.91 3) scale(0.01429) translate(-74 -10)" fill-rule="evenodd" fill="#fff"  d="M499 10L925 254L926 745L497 990L74 745L74 254ZM498 68L137 277L497 484L583 437L589 433L585 429L454 354L722 198ZM496 172L543 199L366 302L319 277ZM122 304L120 721L211 773L211 461L253 484L256 486L255 799L344 850L345 539L358 545L390 564L390 878L482 930L482 513ZM873 304L514 512L514 930L875 721L874 616L607 773L604 676L604 564L873 409Z"/></g>
+  </g>
+  <text x="48.5" y="14" fill="#fff" text-anchor="middle" font-family="Verdana, Geneva, DejaVu Sans, sans-serif" font-size="11" text-rendering="geometricPrecision">Best MCP</text>
+  <!-- Best MCP mark from https://bestmcp.it/badge/listed.svg -->
+</svg>
