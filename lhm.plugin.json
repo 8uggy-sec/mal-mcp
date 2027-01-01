@@ -1,6 +1,6 @@
 {
   "author": "8uggy-sec",
-  "description": "Local MCP server for Windows FLARE-VM with 54 tools for malware analysis and reverse engineering. Shell access, live dynamic analysis, and guarded stage retrieval are disabled by default.",
+  "description": "Analyze files and saved network captures in a Windows FLARE-VM. The full server registers 54 tools. The static-only profile exposes 15 tools. Both include an evidence review prompt and a safety guide. Live execution, shell access and external stage retrieval are disabled by default.",
   "homepage": "https://github.com/8uggy-sec/mal-mcp",
   "identifier": "8uggy-sec-mal-mcp",
   "name": "mal-mcp - Flare-VM Native Malware Analysis MCP Server",
@@ -292,7 +292,7 @@
     },
     {
       "name": "capa_analyze",
-      "description": "Run Mandiant CAPA for capability detection and MITRE ATT&CK mapping.",
+      "description": "Run capa on supported binaries for capability and ATT&CK mappings. For text scripts, use generate_ioc_report.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -771,7 +771,7 @@
     },
     {
       "name": "monitor_network",
-      "description": "Monitor active TCP/UDP connections and DNS cache entries for a specified duration in seconds.",
+      "description": "Compare host TCP/UDP socket states and DNS cache snapshots. Polling may miss short connections.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -799,7 +799,7 @@
     },
     {
       "name": "wireshark_capture",
-      "description": "Capture network packets using tshark for a specified duration.",
+      "description": "Record host traffic with TShark to an unused path under the output root. Requires dynamic authorization.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -832,7 +832,7 @@
     },
     {
       "name": "pcap_analyze",
-      "description": "Analyze a PCAP packet capture with tshark: extract DNS queries, HTTP requests, TLS SNI, endpoints, and structured Network IOCs.",
+      "description": "Review a saved PCAP/PCAPNG under the output root. Show defanged DNS, HTTP, TLS SNI and destination evidence with frame numbers. No live capture.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1508,7 +1508,7 @@
     },
     {
       "name": "triage_full",
-      "description": "Run eight static checks and save redacted JSON and text reports with stage outcomes.",
+      "description": "Run static checks and save reports. VBScript adds source review and optional oletools findings.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1922,11 +1922,17 @@
         "command": "uvx",
         "args": [
           "--from",
-          "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641e55f73354e6ce91f61a527ca",
+          "git+https://github.com/8uggy-sec/mal-mcp.git@4faca36a839cc57445c109781bcf2a9396dd5cfc",
           "mal-mcp"
-        ]
+        ],
+        "env": {
+          "MAL_MCP_ENABLE_DYNAMIC": "0",
+          "MAL_MCP_ENABLE_SHELL": "0",
+          "MAL_MCP_ENABLE_STAGE_FETCH": "0",
+          "MAL_MCP_ENABLE_SSE": "0"
+        }
       },
-      "description": "Run locally on Windows FLARE-VM using uvx and a pinned GitHub commit. The first launch downloads and builds the package.",
+      "description": "Run the full profile locally over stdio in an isolated Windows FLARE-VM. The first launch downloads and builds the pinned revision. For file and packet review only, append --static-only after mal-mcp.",
       "isRecommended": true,
       "systemDependencies": [
         {

@@ -4,18 +4,20 @@
 
 Choose the section for your client. The examples use the [source installation](installation.md#install-from-source) at `C:\Tools\mal-mcp`. Change the executable path if your checkout is elsewhere. For a pinned installation, see [Using uvx](#using-uvx).
 
-Keep one `mal-mcp` entry per client. Merge it into any existing server list, preserving other servers and settings. Restart the client after editing. The examples set the execution, shell and HTTP event-stream flags to zero explicitly because the server also checks Windows user environment settings when a flag is absent.
+Keep one `mal-mcp` entry per client. Merge it into any existing server list, preserving other servers and settings. Restart the client after editing. The examples set all four feature flags to zero because the server also checks Windows user environment settings when a flag is absent.
 
-## Static-only source profile
+<a id="static-only-source-profile"></a>
 
-For local file triage and [offline packet review](usage.md#review-a-saved-capture), start with the [source installation](installation.md#install-from-source). From the checkout, run both checks in PowerShell.
+## Static-only profile
+
+Use this profile for local file triage and [offline packet review](usage.md#review-a-saved-capture). Both the [pinned uvx build](installation.md#use-a-pinned-revision-with-uvx) and the [source installation](installation.md#install-from-source) support it. From a source checkout, compare the profiles in PowerShell.
 
 ```powershell
 .\.venv\Scripts\mal-mcp.exe --status
 .\.venv\Scripts\mal-mcp.exe --static-only --status
 ```
 
-The second check must show `profile=static-only`, `transport=stdio`, **15 tools** and all four feature flags disabled. The first shows what a normal launch inherits in that shell. Both commands exit after printing the configuration and locating external executables. They do not run the analyzers. Older builds, including the pinned uvx example below, may ignore an unknown option. Verify the profile line before relying on it.
+The first check shows the full profile and the flags inherited from that shell. The second must show `profile=static-only`, `transport=stdio`, **15 tools** and all four flags disabled. Both commands exit after locating external executables. Older builds can ignore an unknown option. If you see only a configuration OK message, check the revision before connecting.
 
 For a Codex source install, use the following block. Keep `--status` out of the client arguments. Other clients can pass the same `--static-only` argument to the source executable.
 
@@ -142,25 +144,28 @@ Check the connection with `opencode mcp list`.
 
 ## Using uvx
 
-Use this command and argument list instead of the virtual environment executable. Keep the same environment settings. The first launch needs network access to fetch dependencies.
+The [quickstart](../README.md#quickstart) uses the static-only profile. For Claude Desktop or Cursor, replace the server's `command` and `args` with the values below. Keep the environment settings. The first launch needs network access to fetch dependencies.
 
 ```json
 {
   "command": "uvx",
   "args": [
     "--from",
-    "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641e55f73354e6ce91f61a527ca",
-    "mal-mcp"
+    "git+https://github.com/8uggy-sec/mal-mcp.git@4faca36a839cc57445c109781bcf2a9396dd5cfc",
+    "mal-mcp",
+    "--static-only"
   ]
 }
 ```
 
-For Claude Desktop or Cursor, replace only `command` and `args` in the server object. In OpenCode, use a single array containing `"uvx"` followed by the three arguments. For Codex, replace the `command` line in the [Codex example](#codex) with these two lines. Keep the timeouts, tool list and environment table.
+For OpenCode, use a single array containing `"uvx"` followed by the four arguments in order. For Codex, replace `command` and `args` in the [static-only example](#static-only-profile) with the following two lines. Keep the timeouts and environment table.
 
 ```toml
 command = "uvx"
-args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641e55f73354e6ce91f61a527ca", "mal-mcp"]
+args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@4faca36a839cc57445c109781bcf2a9396dd5cfc", "mal-mcp", "--static-only"]
 ```
+
+For the **full profile** used by the [LobeHub manifest](../lhm.plugin.json), omit the final `--static-only` argument. Keep all four flags at zero. Review client permissions before making additional tools available.
 
 ## Paths and feature gates
 
@@ -176,7 +181,7 @@ args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641
 | `MAL_MCP_ENABLE_STAGE_FETCH` | `0` | Gates guarded HTTPS retrieval of candidate stages for static analysis. Fetched artifacts are never executed. |
 | `MAL_MCP_ENABLE_SSE` | `0` | Gates the optional SSE transport. These examples use stdio. |
 
-The source version accepts integer timeouts from 1 to 1800 seconds. Static checks run sequentially. Allow time for the combined checks and report export in your client's per-call timeout. Check stage timings before increasing a limit.
+The server accepts integer timeouts from 1 to 1800 seconds. Static checks run sequentially. Allow time for the combined checks and report export in your client's per-call timeout. Check stage timings before increasing a limit.
 
 In the full profile, a feature gate applies only to the marked tools in the [reference](tools.md). Even with these flags at zero, other tools can read host information or write files. Restrict client permissions too. Only consider live analysis with explicit authorization in a disposable, isolated VM. Keep shell access disabled for the walkthrough.
 

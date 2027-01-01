@@ -6,6 +6,8 @@ Use one prompt at a time. The file prompts assume you prepared `C:\Samples\notep
 
 ### Check the lab
 
+The [static-only quickstart](../README.md#quickstart) reports installed programs with `--static-only --status`. Skip to [Verify a copy](#verify-a-copy) in that profile. The following prompt uses a full-profile tool.
+
 > Use `check_flarevm_status` once. List the static analysis tools that are available and identify missing dependencies for full triage. Omit machine names and installation paths from your answer.
 
 ### Verify a copy
@@ -28,7 +30,7 @@ Use one prompt at a time. The file prompts assume you prepared `C:\Samples\notep
 
 > Use `generate_ioc_report` on `C:\Samples\notepad-demo.exe`. Use the default output directory and show the saved Markdown path. Keep indicators defanged and distinguish strings embedded in the file from observed network traffic.
 
-Each call gets a [separate report directory](../docs/usage.md#standalone-ioc-reports). If you supply a custom filename, choose one that does not exist.
+Each call gets a [separate report directory](../docs/usage.md#standalone-ioc-reports). The static-only profile chooses the output location. If you supply a custom filename in the full profile, choose one that does not exist.
 
 ### Review evidence without calling tools
 

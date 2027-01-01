@@ -6,7 +6,7 @@ This walkthrough uses a **copy of Windows Notepad**. You will compare two hashes
 
 ## 1. Confirm the connection
 
-After [installing the server](installation.md) and [connecting your client](configuration.md), check the tool inventory. In the [static-only profile](configuration.md#static-only-source-profile), use the local status command from the setup guide and continue to step 2. In the full profile, use this prompt.
+After [installing the server](installation.md) and [connecting your client](configuration.md), check the tool inventory. If you followed the [static-only quickstart](../README.md#quickstart), confirm that the client can see `get_file_hash` and `triage_full`, then continue to step 2. In the full profile, use this prompt.
 
 > Use `check_flarevm_status`. Report which of Sigcheck, Detect It Easy, capa and FLOSS are available. Omit my hostname and local installation paths.
 
@@ -93,9 +93,9 @@ Check both saved paths. If one format fails to save, the client and the survivin
 
 ## Review a text script
 
-For a VBScript file, select **Tools → generate_ioc_report** in MCP Inspector. Enter the full path in `file_path` and select **Execute Tool**. Use `strings_extract` for printable text or `triage_full` for a stage-by-stage report. Keep the server in the [static-only profile](configuration.md#static-only-source-profile).
+For a VBScript file, select **Tools → generate_ioc_report** in MCP Inspector. Enter the full path in `file_path` and select **Execute Tool**. Use `strings_extract` for printable text or `triage_full` for a stage-by-stage report. Keep the server in the [static-only profile](configuration.md#static-only-profile).
 
-Use **Tools → vbs_analyze** to run oletools on a text `.vbs` file directly. The optional dependency is installed with `python -m pip install -e ".[vbscript]"` from the repository root. Its results include suspicious keywords and candidate indicators. The IOC report includes those findings when oletools is available. Missing oletools is reported as an incomplete check.
+Use **Tools → vbs_analyze** to run [optional VBScript analysis](installation.md#optional-vbscript-support) on a text `.vbs` file. The IOC report includes suspicious keywords and candidate indicators when oletools is available. Missing oletools is reported as an incomplete check.
 
 Read **VBScript findings** first. The report cites source lines for common Windows Script Host calls that start PowerShell. If a call references a separate PowerShell script, the report marks coverage as `partial` and lists the path for review. mal-mcp does not open the referenced file automatically. Analyze an authorized copy separately under the sample root. The pattern check reads up to 1 MiB of source and can miss dynamically constructed commands.
 
@@ -116,7 +116,7 @@ Treat embedded strings as candidates. A missing Strings or capa result leaves a 
 
 ## Review a saved capture
 
-Use a benign, authorized PCAP or PCAPNG file under `MAL_MCP_OUTPUT_ROOT`. The [static-only profile](configuration.md#static-only-source-profile) includes `pcap_analyze`. If you use a client tool allowlist, include that tool. This workflow needs TShark and a saved file. It does not start a capture or simulate a network service.
+Use a benign, authorized PCAP or PCAPNG file under `MAL_MCP_OUTPUT_ROOT`. The [static-only profile](configuration.md#static-only-profile) includes `pcap_analyze`. If you use a client tool allowlist, include that tool. This workflow needs TShark and a saved file. It does not start a capture or simulate a network service.
 
 > Use only `pcap_analyze` on `C:\temp\mal_mcp\demo.pcapng`. List DNS queries, cleartext HTTP requests, TLS server names and destinations. Cite the first frame for each observation. Keep indicators defanged and explain any missing coverage.
 

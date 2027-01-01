@@ -1,7 +1,7 @@
 <h1 align="center">mal-mcp</h1>
 
 <p align="center">
-  An MCP server for static and behavioral malware analysis in Windows FLARE-VM.
+  Analyze files, review packet captures and investigate malware behavior in a Windows FLARE-VM through MCP.
 </p>
 
 <p align="center">
@@ -35,20 +35,22 @@
 
 Use Git, Python 3.10+ and [uv](https://docs.astral.sh/uv/getting-started/installation/) in an isolated FLARE-VM. You can also [install from source](docs/installation.md#install-from-source).
 
-**1. Verify the installation.** Run this in PowerShell to download and check the pinned version.
+**1. Check the static-only profile.** Run this in PowerShell to download the pinned build of mal-mcp 1.1.0 and inspect the configuration.
 
 ```powershell
 $repo = 'git+https://github.com/8uggy-sec/mal-mcp.git'
-$rev = 'e2003e72ab05c641e55f73354e6ce91f61a527ca'
-uvx --from "$repo@$rev" mal-mcp --check
+$rev = '4faca36a839cc57445c109781bcf2a9396dd5cfc'
+uvx --from "$repo@$rev" mal-mcp --static-only --status
 ```
 
-**2. Connect your client.** When you see `mal-mcp server configuration OK`, follow the [uvx setup guide](docs/configuration.md#using-uvx) for Codex, Claude, Cursor or OpenCode.
+Look for `profile=static-only`, `transport=stdio`, 15 registered tools and all four feature flags disabled. The command exits after reporting which external programs it found.
+
+**2. Connect your client.** Keep `--static-only` and omit `--status` so the server stays connected. See the [uvx setup guide](docs/configuration.md#using-uvx) for Codex, Claude, Cursor and OpenCode.
 
 <details>
 <summary>Claude Desktop and Cursor JSON</summary>
 
-Merge the `mal-mcp` entry into your existing `mcpServers` object and restart the client. This uses the same revision as the [LobeHub manifest](lhm.plugin.json).
+Merge the `mal-mcp` entry into your existing `mcpServers` object and restart the client. This example restricts the [LobeHub manifest's pinned build](lhm.plugin.json) to static analysis.
 
 ```json
 {
@@ -57,8 +59,9 @@ Merge the `mal-mcp` entry into your existing `mcpServers` object and restart the
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/8uggy-sec/mal-mcp.git@e2003e72ab05c641e55f73354e6ce91f61a527ca",
-        "mal-mcp"
+        "git+https://github.com/8uggy-sec/mal-mcp.git@4faca36a839cc57445c109781bcf2a9396dd5cfc",
+        "mal-mcp",
+        "--static-only"
       ],
       "env": {
         "MAL_MCP_ENABLE_DYNAMIC": "0",
@@ -89,11 +92,11 @@ FLOSS found `OpenClipboard` in the demo. A text editor uses the clipboard for pa
 | [Network traffic](docs/usage.md#review-a-saved-capture) | DNS, HTTP, TLS server names and destinations with frame numbers from a saved capture. |
 | [Behavior](docs/usage.md#review-an-existing-behavioral-report) | Process activity, system changes and cleanup status from an authorized run. |
 
-See [all 54 tools](docs/tools.md) for memory analysis, network evidence, debugger integrations and reporting.
+The [full profile](docs/tools.md) registers 54 tools. Both profiles include the `review_evidence` prompt for reviewing an existing report and the `mal-mcp://docs/safety` resource for safety guidance.
 
 ## Safety
 
-For file and packet review, the [static-only source profile](docs/configuration.md#static-only-source-profile) exposes 15 tools over stdio. Verify the profile with `--static-only --status` before connecting. The pinned uvx revision above predates this option.
+The [static-only profile](docs/configuration.md#static-only-profile) limits the tools available to the client. External parsers still run with the server's Windows permissions and can write reports.
 
 Analyze only authorized files in a disposable VM. Live execution, shell access and external stage retrieval are [disabled by default](docs/configuration.md#paths-and-feature-gates). An `ok` result means a check completed. It does not establish file safety.
 

@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Usage](usage.md) · [Client setup](configuration.md) · [Prompts](../examples/sample-prompts.md)
 
-The full server registers 54 tools. The [static-only profile](configuration.md#static-only-source-profile) registers 15 and narrows several input schemas. Clients can expose a smaller selection. The [server definitions](../server.py) specify the arguments and feature gates. Request the tool list from your running server to verify its exact schemas.
+The full server registers 54 tools. The [static-only profile](configuration.md#static-only-profile) registers 15 and narrows several input schemas. Clients can expose a smaller selection. The [server definitions](../server.py) specify the arguments and feature gates. Request the tool list from your running server to verify its exact schemas.
 
 - **Dynamic** requires `MAL_MCP_ENABLE_DYNAMIC`.
 - **Shell** requires `MAL_MCP_ENABLE_SHELL`.
@@ -28,7 +28,7 @@ For the first run, use `get_file_hash` and `triage_full` with the [Notepad examp
 | --- | --- | --- |
 | `die_analyze` | — | Identify likely compilers and packers with Detect It Easy. |
 | `floss_extract_strings` | — | Extract strings with FLOSS. Decoded string emulation is off by default. |
-| `vbs_analyze` | ? | Analyze text VBScript with optional oletools for suspicious keywords and candidate indicators. |
+| `vbs_analyze` | — | Review text VBScript for suspicious keywords and candidate indicators. Requires the [optional oletools dependency](installation.md#optional-vbscript-support). |
 | `capa_analyze` | — | Identify capabilities in supported binaries. For [text scripts](usage.md#review-a-text-script), use `generate_ioc_report`. |
 | `yara_scan` | — | Scan one file with the selected or bundled rules. |
 | `strings_extract` | — | Extract printable strings with Sysinternals Strings. |

@@ -20,13 +20,19 @@ If the executable is missing, run the [source installation](installation.md#inst
 
 ## The server exits or waits silently
 
-`--check` prints a message and exits. Remove it from the client's launch command. A plain `mal-mcp.exe` process waits for a client on stdio. You do not type chat prompts into that terminal.
+`--check` and `--status` print diagnostics and exit. Remove those arguments from the client's launch command. Keep `--static-only` for the restricted profile. The server waits for a client on stdio.
 
 If you need a graphical connection test without an LLM, use the [MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) with Node.js and npm installed. Connect to the same executable and environment as your client. List tools and try only `get_file_hash` with the [benign test file](usage.md#2-check-file-identity). Keep the Inspector URL private.
 
-## I only see seven tools
+## I see fewer tools than expected
 
-The [Codex configuration](configuration.md#codex) deliberately allows seven of the 54 registered tools. Other clients may have their own permission controls. A listed tool can also be gated at call time. Check the [reference](tools.md). A refusal from a disabled feature is expected for a gated call.
+| Tools | What to check |
+| --- | --- |
+| 15 | The [quickstart](../README.md#quickstart) uses `--static-only`. The full profile registers 54 tools. |
+| 7 | The [full-profile Codex example](configuration.md#codex) limits the client to seven tools. |
+| 53 | Check the Git revision in your client's arguments. An older 1.1.0 build predates `vbs_analyze` and the static-only profile. Update the [uvx pin](configuration.md#using-uvx) and restart the client. |
+
+Compare the server's `--status` output with your client's tool permissions. In the full profile, a [gated tool](tools.md) can appear in the list even when the server refuses to run it.
 
 ## The file is missing or access was refused
 
@@ -47,7 +53,7 @@ If the demo copy already exists, verify its hash or choose a new filename and up
 
 - If startup fails, preinstall the pinned package or check the executable path.
 - If the session connects but `triage_full` times out, check the client tool timeout. Codex uses seconds. OpenCode V2 uses milliseconds. The [examples](configuration.md) allow ten minutes per call.
-- If one stage reports `timeout`, inspect its output and `elapsed_ms`. The source version accepts [capa and FLOSS timeouts](configuration.md#paths-and-feature-gates) independently of the client. Restart the server after editing its configuration.
+- If one stage reports `timeout`, inspect its output and `elapsed_ms`. The server accepts [capa and FLOSS timeouts](configuration.md#paths-and-feature-gates) independently of the client. Restart the server after editing its configuration.
 
 ## A capture is empty or incomplete
 
@@ -57,7 +63,7 @@ For an authorized live capture in the full profile, use a fresh destination each
 
 ## A report says partial or unavailable
 
-Read the stage table and check both saved paths. You can inspect the [JSON with PowerShell](usage.md#reading-the-evidence). Missing Sigcheck, Detect It Easy, capa or FLOSS can leave gaps even when hashing works. Use `check_flarevm_status`, correct the dependency in the VM and restart the MCP client.
+Read the stage table and check both saved paths. You can inspect the [JSON with PowerShell](usage.md#reading-the-evidence). Missing Sigcheck, Detect It Easy, capa or FLOSS can leave gaps even when hashing works. Check availability with `--static-only --status` or, in the full profile, `check_flarevm_status`. Correct the dependency in the VM and restart the MCP client.
 
 If YARA fails, check that the [configured rules](configuration.md#yara-rules) exist and compile. If the report names the bundled PE baseline, no installed rule set was selected. Zero matches are meaningful only for the rules that ran.
 

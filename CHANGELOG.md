@@ -1,11 +1,12 @@
 # Changelog
 
-Changes below are based on commits reachable from the current `main` branch. Entries are grouped under Unreleased until a corresponding release is published.
+Changes are grouped by release and drawn from the history of `main`.
 
-## Unreleased
+## 1.1.0
 
 ### Fixed
 
+- The uvx quickstart and LobeHub manifest now pin the same [1.1.0 build](https://github.com/8uggy-sec/mal-mcp/commit/4faca36a839cc57445c109781bcf2a9396dd5cfc) with all 54 tools and support for `--static-only`.
 - Static reports distinguish inapplicable binary checks from failures on text scripts. Full script triage includes printable strings.
 - Network collection reports missed snapshots and TShark errors. An older recording can no longer satisfy a new capture request.
 - Sigcheck can report an unsigned file successfully. Static reports distinguish timeouts and missing indicator coverage from completed checks.
@@ -17,9 +18,8 @@ Changes below are based on commits reachable from the current `main` branch. Ent
 ### Added
 
 - Added optional oletools VBScript analysis through `vbs_analyze`, script IOC reports, and full static triage.
-
 - VBScript IOC reports cite source lines for PowerShell launches and flag referenced scripts that need separate review.
-- Added a 14-tool static-only server profile and a command to inspect active gates, deadlines and tool availability.
+- Added a static-only profile with 15 tools. Use `--static-only --status` to inspect the profile, feature flags, deadlines and tool availability.
 - Added frame references for offline packet evidence and PID-scoped network examples from ProcMon exports.
 - Added per-stage static timings and configurable capa and FLOSS timeouts.
 - Added JSON and text evidence reports, stage outcomes, saved redacted output for long standalone results, and offline regression fixtures.
@@ -30,6 +30,7 @@ Changes below are based on commits reachable from the current `main` branch. Ent
 
 ### Changed
 
+- GitHub Actions uses `actions/checkout@v7` and `actions/setup-python@v7`. The server continues to use the MCP Python SDK 1.x.
 - ProcMon summaries handle full CSV exports and distinguish observed PIDs from host activity. Capture continues through the memory scan and process cleanup.
 - Snapshot comparisons preserve registry key context and include RunOnce. Missing sources are identified.
 - The verification script distinguishes failed, skipped, unavailable and partial checks.
@@ -42,4 +43,4 @@ Changes below are based on commits reachable from the current `main` branch. Ent
 
 ## Release history
 
-The repository has a `v1.0.1` Git tag, but it points to a commit outside the current `main` history. No GitHub Release is currently published. No versioned changelog entry is assigned until that history is reconciled.
+The historical `v1.0.1` tag points to a commit outside the current `main` history. It is excluded from comparisons with releases on this branch.

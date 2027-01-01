@@ -5,14 +5,21 @@ description: Guide an analyst through safe static triage and evidence documentat
 
 # mal-mcp Static Triage
 
-Use this skill to guide an analyst using the mal-mcp MCP server. The project is designed for Windows FLARE-VM. Do not assume it runs on Linux or in a generic container.
+Use this skill for authorized file review in an isolated Windows FLARE-VM. Check the client's available tools before planning the analysis. The quickstart uses `--static-only` with 15 tools. Respect that profile and any narrower client permissions. If a tool is unavailable, record the gap and choose an available static check. Do not switch profiles automatically.
 
 ## Start with safe static triage
 
 1. Confirm the analyst's question and the sample path. The server confines sample inputs to `MAL_MCP_SAMPLE_ROOT` (default `C:\Samples`) and generated outputs to `MAL_MCP_OUTPUT_ROOT` (default `C:\temp\mal_mcp`). Do not change these settings or move files automatically.
 2. Record the sample path and, when available, its source and acquisition time. Use `get_file_hash` to record hashes before analysis. Preserve the returned values as evidence; do not infer missing values.
-3. Select tools for the question. `triage_full` runs the project's static sequence. For focused questions, use relevant tools such as `pe_info` for PE structure, `sigcheck_analyze` for signature information, `entropy_analysis` for section entropy, `strings_extract` or `floss_extract_strings` for strings, `capa_analyze` for capability matches, `yara_scan` for rule matches, `die_analyze` for compiler or packer identification, and `read_file_hex` for bytes at a relevant offset.
+3. Select tools for the question. Use `triage_full` for a broad review or choose a focused check from the table below.
 4. Document the tool names, sample path, hashes, time of analysis, and results returned. Keep tool output intact where practical and distinguish observed output from analyst interpretation.
+
+| Analyst question | Static checks |
+| --- | --- |
+| What kind of binary is this? | Use `pe_info` for PE structure, `sigcheck_analyze` for signature details and `die_analyze` for compiler or packer hints. |
+| Which observations support a capability? | Compare `capa_analyze` matches with `strings_extract` or `floss_extract_strings`. Cite the evidence and distinguish a possible capability from observed behavior. |
+| Which areas warrant closer inspection? | Review `entropy_analysis` and `yara_scan`. Record the rules used and any skipped checks. |
+| What can be learned from a text script? | Use `generate_ioc_report` for candidate indicators. For VBScript, `vbs_analyze` also requires the optional oletools dependency. |
 
 ## Multi-stage static analysis
 
@@ -23,6 +30,8 @@ Use this skill to guide an analyst using the mal-mcp MCP server. The project is 
 - Report unsupported or unresolved stages explicitly. Static analysis cannot obtain stages that exist only behind encryption, unknown keys, or runtime-only retrieval logic. Do not claim to have analyzed a stage that was not extracted or retrieved.
 
 ## Guarded stage retrieval
+
+The static-only profile omits `fetch_stage_static` and the `allow_fetch` argument. In that profile, limit analysis to local evidence and mark remote references as unresolved.
 
 - `fetch_stage_static` and `multistage_static_triage(..., allow_fetch=True)` are disabled by default. Do not enable `MAL_MCP_ENABLE_STAGE_FETCH` or request external retrieval unless the analyst explicitly asks to retrieve candidate stages and confirms the analysis is authorized.
 - Retrieval is for static analysis only. The tool accepts HTTPS URLs, pins validated public addresses, validates redirects, enforces size/time limits, saves artifacts only under `MAL_MCP_OUTPUT_ROOT`, and never executes them. Treat fetched artifacts as untrusted samples and analyze them only with static tools.
