@@ -12,7 +12,7 @@ Contributions to `mal-mcp` are welcome. Open an issue to discuss a substantial c
 
 ## Development and checks
 
-Use Python 3.10 or newer on Windows. Install the project and optional test dependencies from the repository root:
+Use a [Windows x64 environment with Python 3.10–3.13](docs/installation.md#compatibility). Install the project and optional test dependencies from the repository root.
 
 ```powershell
 python -m pip install -e ".[test]"

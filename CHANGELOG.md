@@ -4,6 +4,9 @@ Changes are grouped by release and drawn from the history of `main`.
 
 ## Unreleased
 
+- Selected Python 3.13 in the uvx examples and LobeHub command so Windows x64 users with newer Python defaults can use a prebuilt YARA wheel.
+- Added clean Windows uvx installation checks for the pinned release and source checkout. Pinned GitHub Actions to full commit IDs.
+
 - Corrected the LobeHub deployment fields and documented how to set client environment variables.
 - Aligned the uvx examples and LobeHub installation command with the v1.1.0 release commit. CI now checks the release pins, MCP metadata and tool reference.
 - Added a Notepad walkthrough animation, an illustrative partial report, a compatibility table and guidance on sharing evidence.

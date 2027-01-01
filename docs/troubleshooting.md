@@ -4,6 +4,10 @@
 
 Start with the first check that fails. Keep shell and live execution disabled while diagnosing a static run.
 
+## Installation tries to compile yara-python
+
+Check the Python version used by your client or virtual environment. On Windows x64, use the [Python 3.13 setup](installation.md#if-python-314-or-newer-is-your-default) for a prebuilt YARA wheel. Keep `"--python", "3.13"` before `"--from"` in the uvx arguments. Check that the client uses the same configuration as the successful terminal test.
+
 ## The client cannot find mal-mcp
 
 1. Check that the client and the MCP process run in the same Windows VM. A remote client cannot use the VM's local paths automatically.

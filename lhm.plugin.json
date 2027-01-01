@@ -1921,12 +1921,14 @@
         "type": "stdio",
         "command": "uvx",
         "args": [
+          "--python",
+          "3.13",
           "--from",
           "git+https://github.com/8uggy-sec/mal-mcp.git@911d0610ddeb58d3c869e5325a531f4fba751cd5",
           "mal-mcp"
         ]
       },
-      "description": "Requires Git, uv and Python 3.10+ in an isolated Windows FLARE-VM. This starts the full stdio profile. Review inherited feature flags with --status before connecting. For file and packet review, append --static-only after mal-mcp.",
+      "description": "Requires Git and uv in an isolated Windows x64 FLARE-VM. uv selects Python 3.13 for YARA support and may download it on first use. This starts the full stdio profile. Review inherited feature flags with --status before connecting. For file and packet review, append --static-only after mal-mcp.",
       "isRecommended": true
     }
   ]

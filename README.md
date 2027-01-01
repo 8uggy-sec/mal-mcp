@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <a href="https://github.com/8uggy-sec/mal-mcp/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/8uggy-sec/mal-mcp?color=167966"></a>
-  <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776AB"></a>
+  <a href="docs/installation.md#compatibility"><img alt="Tested on Python 3.10 through 3.13" src="https://img.shields.io/badge/python-3.10--3.13-3776AB"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <br>
   <a href="https://lobehub.com/mcp/8uggy-sec-mal-mcp"><img alt="LobeHub" src="docs/badges/lobehub.svg"></a>
@@ -40,14 +40,14 @@
 
 ## Quickstart
 
-Use Git, Python 3.10+ and [uv](https://docs.astral.sh/uv/getting-started/installation/) in an isolated Windows FLARE-VM. Check the [requirements for each tool](docs/installation.md#compatibility) or [install from source](docs/installation.md#install-from-source).
+Use Git and [uv](https://docs.astral.sh/uv/getting-started/installation/) in an isolated Windows x64 FLARE-VM. The quickstart uses Python 3.13 for YARA support, even when your default Python is 3.14 or newer. uv can download that interpreter during setup. See [compatibility](docs/installation.md#compatibility) or [install from source](docs/installation.md#install-from-source).
 
 **1. Check the static-only profile.** Run this in PowerShell to download [mal-mcp 1.1.0](https://github.com/8uggy-sec/mal-mcp/releases/tag/v1.1.0) at its release commit and inspect the configuration.
 
 ```powershell
 $repo = 'git+https://github.com/8uggy-sec/mal-mcp.git'
 $rev = '911d0610ddeb58d3c869e5325a531f4fba751cd5'
-uvx --from "$repo@$rev" mal-mcp --static-only --status
+uvx --python 3.13 --from "$repo@$rev" mal-mcp --static-only --status
 ```
 
 Look for `profile=static-only`, `transport=stdio`, 15 registered tools and all four feature flags disabled. The command exits after reporting which external programs it found.
@@ -65,6 +65,8 @@ Merge the `mal-mcp` entry into your existing `mcpServers` object and restart the
     "mal-mcp": {
       "command": "uvx",
       "args": [
+        "--python",
+        "3.13",
         "--from",
         "git+https://github.com/8uggy-sec/mal-mcp.git@911d0610ddeb58d3c869e5325a531f4fba751cd5",
         "mal-mcp",

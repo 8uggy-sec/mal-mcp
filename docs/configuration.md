@@ -150,6 +150,8 @@ The [quickstart](../README.md#quickstart) uses the static-only profile. For Clau
 {
   "command": "uvx",
   "args": [
+    "--python",
+    "3.13",
     "--from",
     "git+https://github.com/8uggy-sec/mal-mcp.git@911d0610ddeb58d3c869e5325a531f4fba751cd5",
     "mal-mcp",
@@ -158,11 +160,11 @@ The [quickstart](../README.md#quickstart) uses the static-only profile. For Clau
 }
 ```
 
-For OpenCode, use a single array containing `"uvx"` followed by the four arguments in order. For Codex, replace `command` and `args` in the [static-only example](#static-only-profile) with the following two lines. Keep the timeouts and environment table.
+For OpenCode, use a single array containing `"uvx"` followed by all six arguments in order. For Codex, replace `command` and `args` in the [static-only example](#static-only-profile) with the following two lines. Keep the timeouts and environment table.
 
 ```toml
 command = "uvx"
-args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@911d0610ddeb58d3c869e5325a531f4fba751cd5", "mal-mcp", "--static-only"]
+args = ["--python", "3.13", "--from", "git+https://github.com/8uggy-sec/mal-mcp.git@911d0610ddeb58d3c869e5325a531f4fba751cd5", "mal-mcp", "--static-only"]
 ```
 
 For the **full profile** used by the [LobeHub manifest](../lhm.plugin.json), omit the final `--static-only` argument. LobeHub imports the launch command and arguments without the environment block. Set all four [feature flags](#paths-and-feature-gates) to `0` in the client and check the [profile status](installation.md#use-a-pinned-revision-with-uvx) before connecting. Review client permissions before making additional tools available.

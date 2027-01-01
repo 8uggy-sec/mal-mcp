@@ -4,7 +4,7 @@
 
 ## Reporting a vulnerability
 
-Please do not disclose suspected vulnerabilities in a public issue. Use GitHub's **Report a vulnerability** option on the repository's Security tab when private vulnerability reporting is available. If that option is unavailable, contact the maintainer through the [8uggy-sec GitHub profile](https://github.com/8uggy-sec) and ask for a private reporting channel before sharing technical details.
+[Report a vulnerability privately on GitHub](https://github.com/8uggy-sec/mal-mcp/security/advisories/new). Please keep suspected vulnerabilities out of public issues. If the form is unavailable, contact the maintainer through the [8uggy-sec GitHub profile](https://github.com/8uggy-sec) and ask for a private reporting channel before sharing technical details.
 
 Include the affected commit or version, a description of the impact, and steps to reproduce using benign or synthetic inputs where possible. Do not attach malware samples, credentials, or other sensitive data.
 

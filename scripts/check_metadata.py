@@ -34,19 +34,24 @@ def check_release(manifest):
 
     options = manifest["deploymentOptions"]
     check(len(options) == 1 and options[0]["installationMethod"] == "uvx", "Expected one uvx deployment")
-    connection = {"type": "stdio", "command": "uvx", "args": ["--from", f"{SOURCE}@{sha}", "mal-mcp"]}
+    args = ["--python", "3.13", "--from", f"{SOURCE}@{sha}", "mal-mcp"]
+    connection = {"type": "stdio", "command": "uvx", "args": args}
     check(options[0]["connection"] == connection, f"Expected a stdio connection pinned to {tag} ({sha})")
 
     for path in ("README.md", "docs/installation.md", "docs/configuration.md"):
         body = read(path)
         refs = re.findall(re.escape(SOURCE) + r"@([^\"'\s]+)", body)
         if path == "README.md":
+            check('uvx --python 3.13 --from "$repo@$rev" mal-mcp --static-only --status' in body,
+                  "Check the quickstart Python selection and static-only status command")
             match = re.search(r"^\$rev = '([^']+)'$", body, re.MULTILINE)
             check(match and match[1] == sha, f"README PowerShell revision must be {sha}")
             link = f"[mal-mcp {released}](https://github.com/8uggy-sec/mal-mcp/releases/tag/{tag})"
             check(link in body, f"README must link to {tag} with the matching version")
         if path == "docs/installation.md":
             check(f"version `{released}`" in body, f"Check the expected version in {path}")
+            check("uvx --python 3.13 --from $source mal-mcp --static-only --status" in body,
+                  "Check Python selection in the uvx installation guide")
         check(refs and set(refs) == {sha}, f"Check all uvx pins in {path} against {tag}")
     return released, sha
 
