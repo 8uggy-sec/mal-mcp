@@ -165,7 +165,7 @@ command = "uvx"
 args = ["--from", "git+https://github.com/8uggy-sec/mal-mcp.git@4faca36a839cc57445c109781bcf2a9396dd5cfc", "mal-mcp", "--static-only"]
 ```
 
-For the **full profile** used by the [LobeHub manifest](../lhm.plugin.json), omit the final `--static-only` argument. Keep all four flags at zero. Review client permissions before making additional tools available.
+For the **full profile** used by the [LobeHub manifest](../lhm.plugin.json), omit the final `--static-only` argument. LobeHub imports the launch command and arguments without the environment block. Set all four [feature flags](#paths-and-feature-gates) to `0` in the client and check the [profile status](installation.md#use-a-pinned-revision-with-uvx) before connecting. Review client permissions before making additional tools available.
 
 ## Paths and feature gates
 

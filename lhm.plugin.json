@@ -1924,31 +1924,10 @@
           "--from",
           "git+https://github.com/8uggy-sec/mal-mcp.git@4faca36a839cc57445c109781bcf2a9396dd5cfc",
           "mal-mcp"
-        ],
-        "env": {
-          "MAL_MCP_ENABLE_DYNAMIC": "0",
-          "MAL_MCP_ENABLE_SHELL": "0",
-          "MAL_MCP_ENABLE_STAGE_FETCH": "0",
-          "MAL_MCP_ENABLE_SSE": "0"
-        }
+        ]
       },
-      "description": "Run the full profile locally over stdio in an isolated Windows FLARE-VM. The first launch downloads and builds the pinned revision. For file and packet review only, append --static-only after mal-mcp.",
-      "isRecommended": true,
-      "systemDependencies": [
-        {
-          "name": "uv",
-          "checkCommand": "uvx --version"
-        },
-        {
-          "name": "Git",
-          "checkCommand": "git --version"
-        },
-        {
-          "name": "Python",
-          "checkCommand": "python --version",
-          "requiredVersion": ">=3.10"
-        }
-      ]
+      "description": "Requires Git, uv and Python 3.10+ in an isolated Windows FLARE-VM. This starts the full stdio profile. Review inherited feature flags with --status before connecting. For file and packet review, append --static-only after mal-mcp.",
+      "isRecommended": true
     }
   ]
 }
