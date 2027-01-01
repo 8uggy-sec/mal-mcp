@@ -10,6 +10,20 @@ permissions:
   contents: read
 
 jobs:
+  metadata:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Check release pins and MCP metadata
+        run: python -I scripts/check_metadata.py
+
   test:
     runs-on: windows-latest
     timeout-minutes: 20

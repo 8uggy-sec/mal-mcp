@@ -64,7 +64,7 @@ The capability and the API names are consistent with a text editor supporting pa
 Open the **Saved** paths returned by the tool. Each run uses a different directory, normally `C:\temp\mal_mcp\runs\<run-id>\`. The MCP preview can shorten long stages. The saved reports include the redacted stage output before preview limits. Individual tools may still limit their own output.
 
 - [report.txt example](../examples/static-analysis-report.txt) shows what to read first.
-- [report.json example](../examples/static-analysis-report.json) preserves the programmatic fields. Each stage has `name`, `scope`, `status` and `output`.
+- [report.json example](../examples/static-analysis-report.json) shows each stage's `name`, `scope`, `status`, `output` and `elapsed_ms`.
 
 Both examples are excerpts of one real run. The file path was normalized, long output shortened and wrapper metadata omitted. The [visual summary](screenshots/notepad-triage.png) shows the same excerpts. The server writes text and JSON.
 
@@ -87,7 +87,7 @@ $report.stages | Where-Object status -ne 'ok' | Select-Object name, output
 ($report.stages | Where-Object name -eq 'YARA').output
 ```
 
-New static reports include `elapsed_ms` per stage. Earlier examples leave it blank. An explicit unsigned result from Sigcheck can complete successfully. Review the signature field separately from the stage status.
+The Notepad excerpt uses `null` for timings that were not recorded. Try the [illustrative partial report](../examples/README.md#missing-floss) with the same commands to see how a missing tool affects coverage. An explicit unsigned result from Sigcheck can complete successfully. Review the signature field separately from the stage status.
 
 Check both saved paths. If one format fails to save, the client and the surviving report mark an otherwise successful run `partial`. JSON lists export errors in `write_errors`. A failed analysis stays `failed`. A standalone tool may save a longer result under `evidence\<id>.txt`.
 

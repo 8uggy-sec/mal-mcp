@@ -2,6 +2,12 @@
 
 Changes are grouped by release and drawn from the history of `main`.
 
+## Unreleased
+
+- Corrected the LobeHub deployment fields and documented how to set client environment variables.
+- Aligned the uvx examples and LobeHub installation command with the v1.1.0 release commit. CI now checks the release pins, MCP metadata and tool reference.
+- Added a Notepad walkthrough animation, an illustrative partial report, a compatibility table and guidance on sharing evidence.
+
 ## 1.1.0
 
 ### Fixed

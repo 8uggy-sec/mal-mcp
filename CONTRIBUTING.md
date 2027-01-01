@@ -35,4 +35,9 @@ Describe the change and its user impact, list the checks you ran and their resul
 
 ## Releases
 
-The project has not documented a release cadence. Before preparing a release, reconcile the version in `pyproject.toml` with the intended Git tag, add release notes based on merged changes, run the CI checks, and publish release notes only for changes actually included in that tag.
+From a full checkout with tags, run `python -I scripts/check_metadata.py` with Python 3.11 or newer. The check uses the standard library and Git. It reads the source without importing mal-mcp or starting analyzers.
+
+1. Before tagging, reconcile `pyproject.toml`, `_version.py` and `lhm.plugin.json`. Review the tool reference and changelog against the actual changes. Keep installation examples pinned to the previous stable release until the new tag exists.
+2. After CI passes and the release is approved, tag the reviewed commit as `vX.Y.Z`. Include only changes in that tag in its release notes.
+3. In a follow-up change, use the tag's full commit ID in the README, installation and client guides, and LobeHub deployment arguments. Update the README release link and check the documented counts for both profiles.
+4. Run the metadata check again. It uses the highest stable version tag reachable from `HEAD`. Review the current manifest before updating the existing LobeHub listing. The v1.1.0 tag predates a correction to the supported deployment fields.

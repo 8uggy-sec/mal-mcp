@@ -15,7 +15,21 @@ py -3 --version
 
 Python 3.10 or newer is required. The CI matrix covers 3.10 through 3.13. If the Windows Python launcher is missing, substitute `python` for `py -3` after checking `python --version`.
 
-Choose **one** installation method. Both install the Python dependencies. External programs such as Sigcheck, Detect It Easy, capa and FLOSS come from your lab environment. You can try the hash, PE and bundled YARA checks before configuring those programs.
+## Compatibility
+
+Choose **one** installation method below. Both install the base Python packages. You can check a file's hash, PE headers and bundled YARA results before adding external programs.
+
+| Component | When you need it | What has been checked |
+| --- | --- | --- |
+| Windows FLARE-VM and Python 3.10+ | Required for the supported lab setup | [Windows CI](../.github/workflows/ci.yml) covers Python 3.10–3.13. It runs without a full FLARE-VM installation. |
+| Git, plus either uv or pip | Git and uv for the pinned install, Git and pip for the editable clone | CI installs the checkout with pip. The uvx commands below let you check your own VM. |
+| `mcp>=1.30.0,<2.0.0`, `pefile`, `psutil`, `yara-python` | Required by [the package](../pyproject.toml) | CI checks dependencies and [MCP discovery over stdio](../tests/test_discovery.py). |
+| Sigcheck, Detect It Easy (`diec.exe`), capa, FLOSS | Signature, DIE, CAPA and FLOSS stages of `triage_full` | All four returned results in the [Notepad example](../examples/static-analysis-report.json). External tool versions were not recorded in the excerpt. |
+| Sysinternals Strings | `strings_extract` and the Strings stage for text scripts | `--status` looks for `strings.exe`. The Notepad example uses FLOSS instead. |
+| TShark | `pcap_analyze` for saved captures | `--status` looks for `tshark.exe`. Check it separately with a [saved capture](usage.md#review-a-saved-capture). |
+| `oletools>=0.60,<1` | Optional [VBScript analysis](#optional-vbscript-support) | The test extra includes it. The base install does not. |
+
+`--status` looks for the six external programs above in known locations and on `PATH`. It does not run them. Restart the client after installation and inspect [stage results](usage.md#reading-the-evidence) to confirm coverage. Other tools in the [full profile](tools.md) may require additional utilities.
 
 ## Install from source
 
@@ -53,11 +67,11 @@ Restart the client to load the new code. If Git reports a diverged branch, inspe
 
 ## Use a pinned revision with uvx
 
-This runs the same Git revision as the [LobeHub manifest](../lhm.plugin.json). It requires Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). The first launch downloads and builds the package. Do this during lab setup while downloads are available.
+The examples and the [current LobeHub manifest](../lhm.plugin.json) pin the commit tagged [v1.1.0](https://github.com/8uggy-sec/mal-mcp/releases/tag/v1.1.0). The pin fixes the server source. Package dependencies still resolve within the ranges in `pyproject.toml`. Install Git and [uv](https://docs.astral.sh/uv/getting-started/installation/) and do the first launch during lab setup while downloads are available.
 
 ```powershell
 uvx --version
-$source = 'git+https://github.com/8uggy-sec/mal-mcp.git@4faca36a839cc57445c109781bcf2a9396dd5cfc'
+$source = 'git+https://github.com/8uggy-sec/mal-mcp.git@911d0610ddeb58d3c869e5325a531f4fba751cd5'
 uvx --from $source mal-mcp --status
 uvx --from $source mal-mcp --static-only --status
 ```

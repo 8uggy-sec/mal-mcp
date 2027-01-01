@@ -6,6 +6,7 @@
 
 <p align="center">
   <a href="https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/8uggy-sec/mal-mcp/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <a href="https://github.com/8uggy-sec/mal-mcp/releases/latest"><img alt="Latest stable release" src="https://img.shields.io/github/v/release/8uggy-sec/mal-mcp?color=167966"></a>
   <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10%2B-3776AB"></a>
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <br>
@@ -23,23 +24,29 @@
   <a href="docs/troubleshooting.md">Help</a>
 </p>
 
-[![Static triage of Windows Notepad. All eight checks completed. capa identified a clipboard capability and FLOSS found OpenClipboard and CloseClipboard.](docs/screenshots/notepad-triage.png)](docs/usage.md)
+<a href="docs/usage.md">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/notepad-triage.png">
+    <img width="100%" src="docs/screenshots/notepad-triage.gif" alt="Windows Notepad static triage. All eight checks completed. Clipboard API names suggest paste support but cannot establish a clipboard read.">
+  </picture>
+</a>
 
 <p align="center">
-  <a href="docs/usage.md">Notepad demo</a> ·
+  <a href="docs/usage.md">Notepad walkthrough</a> ·
+  <a href="docs/screenshots/notepad-triage.png">Still image</a> ·
   <a href="examples/static-analysis-report.txt">Text report</a> ·
   <a href="examples/static-analysis-report.json">JSON report</a>
 </p>
 
 ## Quickstart
 
-Use Git, Python 3.10+ and [uv](https://docs.astral.sh/uv/getting-started/installation/) in an isolated FLARE-VM. You can also [install from source](docs/installation.md#install-from-source).
+Use Git, Python 3.10+ and [uv](https://docs.astral.sh/uv/getting-started/installation/) in an isolated Windows FLARE-VM. Check the [requirements for each tool](docs/installation.md#compatibility) or [install from source](docs/installation.md#install-from-source).
 
-**1. Check the static-only profile.** Run this in PowerShell to download the pinned build of mal-mcp 1.1.0 and inspect the configuration.
+**1. Check the static-only profile.** Run this in PowerShell to download [mal-mcp 1.1.0](https://github.com/8uggy-sec/mal-mcp/releases/tag/v1.1.0) at its release commit and inspect the configuration.
 
 ```powershell
 $repo = 'git+https://github.com/8uggy-sec/mal-mcp.git'
-$rev = '4faca36a839cc57445c109781bcf2a9396dd5cfc'
+$rev = '911d0610ddeb58d3c869e5325a531f4fba751cd5'
 uvx --from "$repo@$rev" mal-mcp --static-only --status
 ```
 
@@ -59,7 +66,7 @@ Merge the `mal-mcp` entry into your existing `mcpServers` object and restart the
       "command": "uvx",
       "args": [
         "--from",
-        "git+https://github.com/8uggy-sec/mal-mcp.git@4faca36a839cc57445c109781bcf2a9396dd5cfc",
+        "git+https://github.com/8uggy-sec/mal-mcp.git@911d0610ddeb58d3c869e5325a531f4fba751cd5",
         "mal-mcp",
         "--static-only"
       ],
@@ -84,6 +91,8 @@ FLOSS found `OpenClipboard` in the demo. A text editor uses the clipboard for pa
 
 ## What the reports show
 
+Compare the [completed Notepad run with a partial report](examples/README.md). If FLOSS is unavailable, the report can still tell you which file was checked and which capabilities capa identified.
+
 | Analysis | Evidence |
 | --- | --- |
 | [Static triage](docs/usage.md#3-run-static-triage) | Hashes, signatures, PE headers, compiler hints, entropy, capa, FLOSS and YARA. |
@@ -100,7 +109,7 @@ The [static-only profile](docs/configuration.md#static-only-profile) limits the 
 
 Analyze only authorized files in a disposable VM. Live execution, shell access and external stage retrieval are [disabled by default](docs/configuration.md#paths-and-feature-gates). An `ok` result means a check completed. It does not establish file safety.
 
-Tools run locally, but your [MCP](https://modelcontextprotocol.io/) client may send results to a model provider. Treat sample output as untrusted.
+Your [MCP](https://modelcontextprotocol.io/) client may send local tool results to a model provider. Treat sample output as untrusted. Review [where evidence goes](docs/privacy.md) before connecting a client to a sensitive case.
 
 <details>
 <summary>Licensing and research disclaimer</summary>
